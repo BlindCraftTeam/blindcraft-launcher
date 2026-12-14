@@ -131,7 +131,8 @@ pub fn classify(file_name: &str) -> Option<FileInfo> {
         PackageKind::Dmg
     } else if lower.ends_with(".zip") {
         PackageKind::Zip
-    } else if lower.ends_with(".exe") && (lower.contains("setup") || lower.contains("install")) {
+    } else if lower.ends_with(".exe") && !lower.contains("portable") && !lower.contains("uninstall") {
+        // An installer, whether or not its name says so (`nvda_2026.3.2.exe`).
         PackageKind::SetupExe
     } else {
         return None;
@@ -258,7 +259,19 @@ mod tests {
         assert!(classify("SHA256SUMS.txt").is_none());
         assert!(classify("app-1.0-windows-x86.msi").is_none());
         assert!(classify("app-1.0.tar.gz").is_none());
-        assert!(classify("app.exe").is_none());
+        assert!(classify("app-portable.exe").is_none());
+        assert!(classify("app-uninstall.exe").is_none());
+    }
+
+    #[test]
+    fn classifies_nvda_installer() {
+        assert_eq!(
+            classify("nvda_2026.3.2.exe").unwrap(),
+            FileInfo { os: Os::Windows, arch: Some(Arch::X86_64), kind: PackageKind::SetupExe }
+        );
+        let nvda = [asset("nvda_2026.3.2.exe")];
+        assert_eq!(pick(&nvda, Os::Windows, Arch::X86_64).unwrap().0.name, "nvda_2026.3.2.exe");
+        assert!(pick(&nvda, Os::Linux, Arch::X86_64).is_none());
     }
 
     #[test]

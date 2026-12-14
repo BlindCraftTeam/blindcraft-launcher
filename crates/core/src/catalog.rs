@@ -286,9 +286,12 @@ mod tests {
 
     #[test]
     fn apps_list() {
-        let text = include_str!("../../../apps.md").to_string()
-            + "https://github.com/storytold/craft-launcher\n- github.com/Some-One/my_tool.git\n* <https://www.github.com/a/b/releases>\n  https://github.com/STORYTOLD/craft-launcher/\nhttps://example.com/x/y\nhttps://github.com/onlyowner\nSee https://github.com/c/d for more.\n";
-        assert_eq!(parse_apps_list(&text), ["storytold/craft-launcher", "Some-One/my_tool", "a/b"]);
+        // The file's own explanation, with its example address, adds no project.
+        let listed = parse_apps_list(include_str!("../../../apps.md"));
+        assert!(!listed.iter().any(|r| r == "owner/repo"));
+
+        let text = "# Projects\nhttps://github.com/storytold/craft-launcher\n- github.com/Some-One/my_tool.git\n* <https://www.github.com/a/b/releases>\n  https://github.com/STORYTOLD/craft-launcher/\nhttps://example.com/x/y\nhttps://github.com/onlyowner\nSee https://github.com/c/d for more.\n";
+        assert_eq!(parse_apps_list(text), ["storytold/craft-launcher", "Some-One/my_tool", "a/b"]);
     }
 
     #[test]

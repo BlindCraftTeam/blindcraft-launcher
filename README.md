@@ -46,7 +46,7 @@ Everything is installed for your user only, so no administrator password is need
 | System | Kinds of download it installs, best first | Where they go |
 |---|---|---|
 | Linux | Flatpak, AppImage, tar.gz | Flatpak for your user; AppImages in `~/Applications`; tar.gz in the launcher's `apps` folder, with a menu entry |
-| Windows | Installer (`setup.exe`), Windows Installer package (`.msi`), zip | Installers run as usual; zips go in `%LOCALAPPDATA%\Programs\BlindCraft`, with a Start menu entry |
+| Windows | Installer (`.exe`), Windows Installer package (`.msi`), zip | Installers run as usual; zips go in `%LOCALAPPDATA%\Programs\BlindCraft`, with a Start menu entry |
 | macOS | Disk image (`.dmg`), zip | `~/Applications` |
 
 `.deb` and `.rpm` packages need an administrator, so the launcher offers them as downloads instead of installing them.
@@ -65,7 +65,8 @@ Only lines that start with a GitHub address count, so the file can also hold hea
 
 For the launcher to install a project, the project's releases on GitHub need these things:
 
-- **A system in each file name:** `linux`, `windows` or `win`, or `macos`, `mac` or `darwin`. A file name without a system still works when its kind belongs to one system: Flatpak, AppImage, `.deb` and `.rpm` count as Linux, `setup.exe` and `.msi` as Windows, and `.dmg` as macOS.
+- **A system in each file name:** `linux`, `windows` or `win`, or `macos`, `mac` or `darwin`. A file name without a system still works when its kind belongs to one system: Flatpak, AppImage, `.deb` and `.rpm` count as Linux, `.exe` and `.msi` as Windows, and `.dmg` as macOS. An `.exe` is run as an installer unless its name says `portable`.
+- **A version in each release tag:** `v1.2.0`, `1.2.0`, or a word in front such as `release-1.2.0`.
 - **A processor in each file name** when there are builds for more than one: `x86_64`, `x64` or `amd64` for Intel and AMD, and `aarch64` or `arm64` for ARM. A name with no processor counts as Intel and AMD 64-bit.
 - **A SHA-256 from GitHub for each file.** GitHub gives one for every file uploaded to a release since June 2025. A file without one is not installed, because it can't be checked.
 
