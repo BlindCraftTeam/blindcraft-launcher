@@ -40,7 +40,7 @@ pub fn org_repos_url() -> String {
 pub fn fetch_catalog(client: &Client) -> Catalog {
     log::line("check: start");
     let mut out = Catalog::default();
-    let apps = match client.get_api(&org_repos_url()) {
+    let mut apps = match client.get_api(&org_repos_url()) {
         Ok(reply) => {
             out.stale |= reply.stale;
             match catalog::from_org_repos(&reply.body) {
@@ -56,6 +56,9 @@ pub fn fetch_catalog(client: &Client) -> Catalog {
             catalog::builtin()
         }
     };
+    let (listed, listed_stale) = listed_apps(client, &apps);
+    out.stale |= listed_stale;
+    catalog::merge(&mut apps, listed);
     let mut limited = false;
     for app in apps {
         // Once GitHub's limit is reached, don't keep asking (each call would be refused).
@@ -78,6 +81,56 @@ pub fn fetch_catalog(client: &Client) -> Catalog {
     out.checked_at = Some(chrono::Local::now());
     log::line(format!("check: done, {} apps", out.apps.len()));
     out
+}
+
+/// The apps listed in the launcher repository's `apps.md` that aren't in `apps` yet, and whether
+/// anything came from saved copies. A repository GitHub says doesn't exist is left out; one GitHub
+/// couldn't be asked about is listed under its address.
+fn listed_apps(client: &Client, apps: &[App]) -> (Vec<App>, bool) {
+    let mut stale = false;
+    let text = match client.get_api(catalog::APPS_LIST_URL) {
+        Ok(reply) => {
+            stale |= reply.stale;
+            reply.body
+        }
+        Err(e) => {
+            log::line(format!("check: apps.md not read: {e}"));
+            return (Vec::new(), false);
+        }
+    };
+    let (out, more_stale) = apps_from_list(client, &text, apps);
+    (out, stale || more_stale)
+}
+
+fn apps_from_list(client: &Client, text: &str, apps: &[App]) -> (Vec<App>, bool) {
+    let mut stale = false;
+    let repos = catalog::parse_apps_list(text);
+    log::line(format!("check: apps.md lists {} repositories", repos.len()));
+    let mut out = Vec::new();
+    for repo in repos {
+        if apps.iter().any(|a| a.repo.eq_ignore_ascii_case(&repo)) {
+            continue;
+        }
+        let info = match client.get_api(&format!("https://api.github.com/repos/{repo}")) {
+            Ok(reply) => {
+                stale |= reply.stale;
+                Some(reply.body)
+            }
+            Err(HttpError::NotFound) => {
+                log::line(format!("check: {repo} from apps.md does not exist on GitHub; left out"));
+                continue;
+            }
+            Err(e) => {
+                log::line(format!("check: {repo} from apps.md listed by its address only: {e}"));
+                None
+            }
+        };
+        match catalog::listed_app(&repo, info.as_deref()) {
+            Ok(app) => out.push(app),
+            Err(e) => log::line(format!("check: {repo} from apps.md left out: {e}")),
+        }
+    }
+    (out, stale)
 }
 
 /// The latest non-draft release of an app, and whether it's the saved copy. `None` when it has

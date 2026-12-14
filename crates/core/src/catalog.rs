@@ -1,7 +1,8 @@
 //! The BlindCraft apps.
 //!
-//! The live list comes from the repositories under [`GITHUB_OWNER`]; [`builtin`] is the copy used
-//! when GitHub can't be reached. An app is shown once it has a release.
+//! The live list comes from the repositories under [`GITHUB_OWNER`], plus every repository listed
+//! in the launcher repository's `apps.md` ([`APPS_LIST_URL`]). [`builtin`] is the copy used when
+//! GitHub can't be reached.
 
 use serde::Deserialize;
 
@@ -15,6 +16,9 @@ pub const LAUNCHER_REPO: &str = "BlindCraftTeam/blindcraft-launcher";
 pub const LAUNCHER_NAME: &str = "BlindCraft Launcher";
 /// The organisation's page on GitHub.
 pub const ORG_URL: &str = "https://github.com/BlindCraftTeam";
+/// The list of other projects shown in the launcher: `apps.md` in the launcher's repository, one
+/// GitHub address per line.
+pub const APPS_LIST_URL: &str = "https://raw.githubusercontent.com/BlindCraftTeam/blindcraft-launcher/HEAD/apps.md";
 
 /// One BlindCraft app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,7 +104,7 @@ pub fn builtin() -> Vec<App> {
     let repo_names = [("scancraft", "ScanCraft"), ("tagcraft", "tagcraft"), ("braillecraft", "braillecraft")];
     repo_names
         .iter()
-        .map(|(id, repo)| app_from_repo(repo, None, KNOWN.iter().find(|k| k.id == *id)))
+        .map(|(id, repo)| app_from_repo(GITHUB_OWNER, repo, None, KNOWN.iter().find(|k| k.id == *id)))
         .collect()
 }
 
@@ -139,14 +143,77 @@ pub fn from_org_repos(json: &str) -> Result<Vec<App>, ParseError> {
         .filter(|r| !r.name.eq_ignore_ascii_case(LAUNCHER_REPO_NAME) && !r.name.starts_with('.'))
         .map(|r| {
             let id = r.name.to_ascii_lowercase();
-            app_from_repo(&r.name, r.description.as_deref(), KNOWN.iter().find(|k| k.id == id))
+            app_from_repo(GITHUB_OWNER, &r.name, r.description.as_deref(), KNOWN.iter().find(|k| k.id == id))
         })
         .collect();
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(apps)
 }
 
-fn app_from_repo(repo_name: &str, description: Option<&str>, known: Option<&Known>) -> App {
+/// The `owner/repo` of every line in `apps.md` that starts with a GitHub repository address
+/// (`https://github.com/owner/repo`, `github.com/owner/repo`, also as a Markdown list item), in
+/// order, each once. Every other line is skipped, so the file can explain itself.
+pub fn parse_apps_list(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("+ ")).unwrap_or(line).trim_start();
+        let line = line.strip_prefix('<').unwrap_or(line);
+        let line = line.strip_prefix("https://").or_else(|| line.strip_prefix("http://")).unwrap_or(line);
+        let line = line.strip_prefix("www.").unwrap_or(line);
+        let Some(path) = line.strip_prefix("github.com/") else { continue };
+        let mut parts = path.split(|c: char| c == '/' || c.is_whitespace() || matches!(c, '>' | '#' | '?'));
+        let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else { continue };
+        let repo = repo.strip_suffix(".git").unwrap_or(repo);
+        let valid = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !valid(owner) || !valid(repo) {
+            continue;
+        }
+        let full = format!("{owner}/{repo}");
+        if !out.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
+            out.push(full);
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct RepoInfoJson {
+    full_name: String,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+/// An app listed in `apps.md`: from GitHub's `GET /repos/{owner}/{repo}` reply when there is one,
+/// or from the address alone (`owner/repo`) when GitHub couldn't be asked.
+pub fn listed_app(repo: &str, info_json: Option<&str>) -> Result<App, ParseError> {
+    let (full, description) = match info_json {
+        Some(json) => {
+            let info: RepoInfoJson = serde_json::from_str(json).map_err(|e| ParseError(e.to_string()))?;
+            (info.full_name, info.description)
+        }
+        None => (repo.to_string(), None),
+    };
+    let (owner, name) = full.split_once('/').ok_or_else(|| ParseError(format!("{full} is not owner/repo")))?;
+    let known = KNOWN.iter().find(|k| owner.eq_ignore_ascii_case(GITHUB_OWNER) && k.id == name.to_ascii_lowercase());
+    Ok(app_from_repo(owner, name, description.as_deref(), known))
+}
+
+/// Adds `extra` apps to `apps`: an app whose repository is already in the list is left out, and
+/// one whose id is taken by another repository gets `owner-repo` as its id.
+pub fn merge(apps: &mut Vec<App>, extra: Vec<App>) {
+    for mut app in extra {
+        if apps.iter().any(|a| a.repo.eq_ignore_ascii_case(&app.repo)) {
+            continue;
+        }
+        if apps.iter().any(|a| a.id == app.id) {
+            app.id = app.repo.replace('/', "-").to_ascii_lowercase();
+        }
+        apps.push(app);
+    }
+}
+
+fn app_from_repo(owner: &str, repo_name: &str, description: Option<&str>, known: Option<&Known>) -> App {
     let id = repo_name.to_ascii_lowercase();
     let description = description
         .map(str::trim)
@@ -157,9 +224,9 @@ fn app_from_repo(repo_name: &str, description: Option<&str>, known: Option<&Know
     App {
         name: known.map_or_else(|| display_name(repo_name), |k| k.name.to_string()),
         description,
-        repo: format!("{GITHUB_OWNER}/{repo_name}"),
+        repo: format!("{owner}/{repo_name}"),
         flatpak_ids: known.map_or_else(Vec::new, |k| k.flatpak_ids.iter().map(|s| s.to_string()).collect()),
-        icon_url: known.and_then(|k| k.icon).map(|path| format!("https://raw.githubusercontent.com/{GITHUB_OWNER}/{repo_name}/HEAD/{path}")),
+        icon_url: known.and_then(|k| k.icon).map(|path| format!("https://raw.githubusercontent.com/{owner}/{repo_name}/HEAD/{path}")),
         id,
     }
 }
@@ -211,6 +278,39 @@ mod tests {
         assert_eq!(apps[0].repo, "BlindCraftTeam/ScanCraft");
         assert_eq!(apps[1].id, "tagcraft");
         assert!(!apps[0].description.is_empty());
+    }
+
+    #[test]
+    fn apps_list() {
+        let text = include_str!("../../../apps.md").to_string()
+            + "https://github.com/storytold/craft-launcher\n- github.com/Some-One/my_tool.git\n* <https://www.github.com/a/b/releases>\n  https://github.com/STORYTOLD/craft-launcher/\nhttps://example.com/x/y\nhttps://github.com/onlyowner\nSee https://github.com/c/d for more.\n";
+        assert_eq!(parse_apps_list(&text), ["storytold/craft-launcher", "Some-One/my_tool", "a/b"]);
+    }
+
+    #[test]
+    fn listed_apps_merge() {
+        let mut apps = builtin();
+        let info = r#"{"full_name":"someone/ScanCraft","description":" A scanner "}"#;
+        let extra = vec![
+            listed_app("someone/scancraft", Some(info)).unwrap(),
+            listed_app("BlindCraftTeam/tagcraft", None).unwrap(),
+            listed_app("storytold/craft-launcher", None).unwrap(),
+        ];
+        assert_eq!(extra[0].description, "A scanner");
+        assert_eq!(extra[2].name, "Craft Launcher");
+        merge(&mut apps, extra);
+        let repos: Vec<_> = apps.iter().map(|a| (a.id.as_str(), a.repo.as_str())).collect();
+        assert_eq!(
+            repos,
+            [
+                ("scancraft", "BlindCraftTeam/ScanCraft"),
+                ("tagcraft", "BlindCraftTeam/tagcraft"),
+                ("braillecraft", "BlindCraftTeam/braillecraft"),
+                ("someone-scancraft", "someone/ScanCraft"),
+                ("craft-launcher", "storytold/craft-launcher"),
+            ]
+        );
+        assert_eq!(apps[3].icon_url, None);
     }
 
     #[test]
