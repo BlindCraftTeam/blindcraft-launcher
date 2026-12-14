@@ -167,7 +167,7 @@ impl LauncherApp {
                     self.app_icon(ui, entry, icon);
                     ui.vertical(|ui| {
                         a11y::heading(ui, &entry.app.name, 3);
-                        a11y::secondary(ui, "by BlindCraft Team");
+                        a11y::secondary(ui, &format!("by {}", entry.app.publisher));
                     });
                 });
                 if !entry.app.description.is_empty() {
@@ -264,7 +264,7 @@ impl LauncherApp {
                                 a11y::text(ui, &entry.app.description);
                             });
                             cell(ui, 2, &mut |ui| {
-                                a11y::text(ui, "BlindCraft Team");
+                                a11y::text(ui, &entry.app.publisher);
                             });
                             cell(ui, 3, &mut |ui| {
                                 let line = self.version_line(&entry);

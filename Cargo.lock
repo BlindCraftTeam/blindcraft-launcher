@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -513,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blindcraft-core",
  "blindcraft-native",
@@ -525,11 +525,11 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-launcher-web"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "blindcraft-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blindcraft-core",
  "chrono",
@@ -545,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blindcraft-core",
  "blindcraft-native",

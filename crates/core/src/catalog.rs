@@ -31,6 +31,9 @@ pub struct App {
     pub description: String,
     /// GitHub `owner/repo` (`BlindCraftTeam/tagcraft`).
     pub repo: String,
+    /// Who publishes it: "BlindCraft Team" for the team's own apps, otherwise the repository's
+    /// GitHub owner (`storytold`).
+    pub publisher: String,
     /// Flatpak application ids it is known to use, current first.
     pub flatpak_ids: Vec<String>,
     /// Its icon (a PNG in its repository), when known.
@@ -225,6 +228,7 @@ fn app_from_repo(owner: &str, repo_name: &str, description: Option<&str>, known:
         name: known.map_or_else(|| display_name(repo_name), |k| k.name.to_string()),
         description,
         repo: format!("{owner}/{repo_name}"),
+        publisher: if owner.eq_ignore_ascii_case(GITHUB_OWNER) { "BlindCraft Team".to_string() } else { owner.to_string() },
         flatpak_ids: known.map_or_else(Vec::new, |k| k.flatpak_ids.iter().map(|s| s.to_string()).collect()),
         icon_url: known.and_then(|k| k.icon).map(|path| format!("https://raw.githubusercontent.com/{owner}/{repo_name}/HEAD/{path}")),
         id,
@@ -311,6 +315,9 @@ mod tests {
             ]
         );
         assert_eq!(apps[3].icon_url, None);
+        assert_eq!(apps[0].publisher, "BlindCraft Team");
+        assert_eq!(apps[3].publisher, "someone");
+        assert_eq!(apps[4].publisher, "storytold");
     }
 
     #[test]

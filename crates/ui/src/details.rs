@@ -91,7 +91,7 @@ impl LauncherApp {
             self.app_icon(ui, &entry, 72.0);
             ui.vertical(|ui| {
                 a11y::heading(ui, &entry.app.name, 2);
-                a11y::secondary(ui, "by BlindCraft Team");
+                a11y::secondary(ui, &format!("by {}", entry.app.publisher));
             });
         });
         if !entry.app.description.is_empty() {
