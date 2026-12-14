@@ -99,13 +99,13 @@ fn apply(copy: &Copy, file: &std::path::Path) -> Result<(), String> {
         }
         Copy::Flatpak(app_id) => {
             let path = file.to_string_lossy();
-            let ran = util::run("flatpak-spawn", &["--host", "flatpak", "install", "--user", "--noninteractive", "--reinstall", "--bundle", &path])
+            let ran = util::run("flatpak", &["install", "--user", "--noninteractive", "--reinstall", "--bundle", &path])
                 .map_err(|e| e.to_string())?;
             if !ran.success {
                 return Err(ran.stderr.trim().to_string());
             }
             let _ = std::fs::remove_file(file);
-            std::process::Command::new("flatpak-spawn").args(["--host", "flatpak", "run", app_id]).spawn().map_err(|e| e.to_string())?;
+            util::command("flatpak").args(["run", app_id]).spawn().map_err(|e| e.to_string())?;
         }
         Copy::Windows => {
             // The installer replaces this copy once it has quit.

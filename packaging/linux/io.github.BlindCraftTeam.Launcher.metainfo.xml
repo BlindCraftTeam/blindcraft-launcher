@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.BlindCraftTeam.Launcher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>BlindCraft Launcher</name>
+  <summary>Install, update and open the BlindCraft Team's apps</summary>
+  <developer id="io.github.BlindCraftTeam">
+    <name>The BlindCraft Team</name>
+  </developer>
+  <description>
+    <p>BlindCraft Launcher installs, updates and opens the BlindCraft Team's apps: ScanCraft, TagCraft and BrailleCraft, along with other useful projects the team lists.</p>
+    <p>Every screen works with screen readers and with the keyboard alone, and is built to meet WCAG 2.2 at levels A and AA.</p>
+    <ul>
+      <li>Shows which apps are installed and tells you when an update is out</li>
+      <li>Installs the right download for your computer and checks its SHA-256 first</li>
+      <li>Fonts page for the Google Fonts and Noto fonts shared with the Craft apps</li>
+      <li>Beta and Nightly builds beside the stable copy</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.BlindCraftTeam.Launcher.desktop</launchable>
+  <url type="homepage">https://github.com/BlindCraftTeam/blindcraft-launcher</url>
+  <url type="bugtracker">https://github.com/BlindCraftTeam/blindcraft-launcher/issues</url>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-13"/>
+  </releases>
+</component>

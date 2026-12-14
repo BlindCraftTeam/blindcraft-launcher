@@ -1,0 +1,15 @@
+Package: blindcraft-launcher
+Version: @VERSION@
+Architecture: amd64
+Maintainer: The BlindCraft Team <343746927+BlindCraftDev@users.noreply.github.com>
+Section: utils
+Priority: optional
+Homepage: https://github.com/BlindCraftTeam/blindcraft-launcher
+Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libegl1, libgl1, libx11-6, libxcursor1, libxrandr2, libxi6
+Recommends: flatpak
+Installed-Size: @SIZE@
+Description: Install, update and open the BlindCraft Team's apps
+ BlindCraft Launcher installs, updates and opens the BlindCraft Team's apps:
+ ScanCraft, TagCraft and BrailleCraft, along with other useful projects the
+ team lists. Every screen works with screen readers and with the keyboard
+ alone, and is built to meet WCAG 2.2 at levels A and AA.

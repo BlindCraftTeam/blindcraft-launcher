@@ -48,6 +48,39 @@ pub fn powershell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
+/// Is the launcher running as a Flatpak? Then the apps it installs and opens live on the host,
+/// so every program it runs is run there (`flatpak-spawn --host`).
+pub fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some()
+}
+
+/// A command for `program`, run on the host when the launcher is a Flatpak.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    command_in(program, None)
+}
+
+/// A command for `program`, started in folder `dir` when given; run on the host when the
+/// launcher is a Flatpak.
+pub fn command_in(program: impl AsRef<std::ffi::OsStr>, dir: Option<&Path>) -> std::process::Command {
+    if in_flatpak() {
+        let mut c = std::process::Command::new("flatpak-spawn");
+        c.arg("--host");
+        if let Some(dir) = dir {
+            let mut flag = std::ffi::OsString::from("--directory=");
+            flag.push(dir);
+            c.arg(flag);
+        }
+        c.arg(program);
+        c
+    } else {
+        let mut c = std::process::Command::new(program);
+        if let Some(dir) = dir {
+            c.current_dir(dir);
+        }
+        c
+    }
+}
+
 /// A run of a program that has finished: its exit status and what it printed, for the log.
 pub struct Ran {
     pub success: bool,
@@ -58,7 +91,7 @@ pub struct Ran {
 /// Runs a program and waits for it, logging the command and how it ended.
 pub fn run(program: &str, args: &[&str]) -> io::Result<Ran> {
     crate::log::line(format!("run: {program} {}", args.join(" ")));
-    let out = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output()?;
+    let out = command(program).args(args).stdin(std::process::Stdio::null()).output()?;
     let ran = Ran {
         success: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),

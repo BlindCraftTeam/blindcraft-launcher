@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BlindCraft Launcher
+GenericName=App launcher
+Comment=Install, update and open the BlindCraft Team's apps
+Exec=blindcraft-launcher
+Icon=io.github.BlindCraftTeam.Launcher
+Terminal=false
+Categories=Utility;
+Keywords=BlindCraft;ScanCraft;TagCraft;BrailleCraft;accessibility;screen reader;install;update;
+StartupWMClass=io.github.BlindCraftTeam.Launcher

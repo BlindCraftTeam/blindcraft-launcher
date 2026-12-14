@@ -28,6 +28,10 @@ pub fn is_running(record: &Record) -> bool {
 
 /// Linux: a process whose program is `path` or lies under it (`/proc/<pid>/exe`).
 fn any_process_from(path: &Path) -> bool {
+    if util::in_flatpak() {
+        // The sandbox's /proc shows only its own processes: ask the host.
+        return util::run("pgrep", &["-f", &path.to_string_lossy()]).is_ok_and(|r| r.success);
+    }
     let Ok(entries) = std::fs::read_dir("/proc") else { return false };
     entries.flatten().any(|entry| {
         let is_pid = entry.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit());

@@ -16,6 +16,7 @@ use std::time::Duration;
 use blindcraft_native::log;
 
 fn main() {
+    use_host_folders();
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--write-icons") {
         let dir = args.get(i + 1).map(String::as_str).unwrap_or("icons");
@@ -188,4 +189,19 @@ fn notify(title: &str, body: &str) {
             Err(e) => log::line(format!("notification failed: {e}")),
         }
     });
+}
+
+/// As a Flatpak, the launcher keeps its settings and installs apps, menu entries and fonts in the
+/// same folders as any other copy (`~/.local/share`, `~/.config/autostart`), not in the sandbox's
+/// own `~/.var/app` folders, so the apps it installs and the host see them.
+fn use_host_folders() {
+    if std::env::var_os("FLATPAK_ID").is_none() {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
+    // SAFETY: first thing in main, before any other thread exists.
+    unsafe {
+        std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+    }
 }

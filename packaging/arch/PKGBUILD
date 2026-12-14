@@ -1,0 +1,28 @@
+# BlindCraft Launcher for Arch Linux, built from this repository's checkout by the release
+# workflow (makepkg run in packaging/arch). Install the result with:
+#   sudo pacman -U blindcraft-launcher-<version>-1-x86_64.pkg.tar.zst
+pkgname=blindcraft-launcher
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Install, update and open the BlindCraft Team's apps"
+arch=('x86_64')
+url="https://github.com/BlindCraftTeam/blindcraft-launcher"
+license=('MIT OR Apache-2.0')
+depends=('glibc' 'gcc-libs' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'libglvnd' 'libx11' 'libxcursor' 'libxrandr' 'libxi')
+optdepends=('flatpak: installing apps released as Flatpaks')
+makedepends=('cargo')
+options=('!lto' '!debug')
+
+_src="$startdir/../.."
+
+build() {
+  cd "$_src"
+  cargo build --release --locked -p blindcraft-launcher
+}
+
+package() {
+  cd "$_src"
+  sh packaging/linux/install-files.sh target/release/blindcraft-launcher "$pkgdir/usr"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 ACCESSIBILITY.md "$pkgdir/usr/share/doc/$pkgname/ACCESSIBILITY.md"
+}

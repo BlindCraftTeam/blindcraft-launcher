@@ -1,1 +1,7 @@
 target/
+build-flatpak/
+build-deb/
+build-mac/
+dist/
+packaging/arch/src/
+packaging/arch/pkg/

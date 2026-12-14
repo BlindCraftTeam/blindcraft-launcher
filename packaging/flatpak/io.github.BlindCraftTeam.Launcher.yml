@@ -1,0 +1,55 @@
+# BlindCraft Launcher as a Flatpak. Built by .github/workflows/release.yml, which makes the
+# single-file bundle blindcraft-launcher-<version>-linux-x86_64.flatpak. Users install it with:
+#   flatpak install --user blindcraft-launcher-<version>-linux-x86_64.flatpak
+app-id: io.github.BlindCraftTeam.Launcher
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: blindcraft-launcher
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # GitHub, downloads, and the one-copy-at-a-time check on a local port
+  - --share=network
+  # Screen readers: AccessKit asks org.a11y.Bus whether accessibility is on
+  - --talk-name=org.a11y.Bus
+  # Installing, opening and finding apps on this computer: the launcher runs flatpak, the apps
+  # and xdg-open on the host with flatpak-spawn --host
+  - --talk-name=org.freedesktop.Flatpak
+  # Update notifications and the tray icon (StatusNotifierItem)
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+  # Where apps, menu entries, fonts and the launcher's settings go: the same folders as any
+  # other copy of the launcher
+  - --filesystem=xdg-data
+  - --filesystem=~/Applications:create
+  - --filesystem=xdg-config/autostart:create
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-download
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: blindcraft-launcher
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/blindcraft-launcher/cargo
+      # The Rust crates are fetched while building
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked -p blindcraft-launcher
+      - sh packaging/linux/install-files.sh target/release/blindcraft-launcher /app
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - build-flatpak
+          - dist

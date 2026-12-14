@@ -56,9 +56,12 @@ pub fn set_start_at_login(on: bool) -> Result<(), String> {
         _ => {
             let file = autostart_file();
             if on {
+                let exec = match std::env::var("FLATPAK_ID") {
+                    Ok(id) => format!("flatpak run {id}"),
+                    Err(_) => util::desktop_exec_quote(&exe),
+                };
                 let text = format!(
-                    "[Desktop Entry]\nType=Application\nName=BlindCraft Launcher\nExec={} --background\nX-GNOME-Autostart-enabled=true\n",
-                    util::desktop_exec_quote(&exe)
+                    "[Desktop Entry]\nType=Application\nName=BlindCraft Launcher\nExec={exec} --background\nX-GNOME-Autostart-enabled=true\n"
                 );
                 util::write_atomic(&file, text.as_bytes()).map_err(|e| e.to_string())
             } else {

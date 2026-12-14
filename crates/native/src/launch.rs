@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::log;
+use crate::{log, util};
 use crate::records::{How, Record};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub fn open_with(record: &Record, options: &str) -> Result<(), LaunchError> {
     let args = split_args(options).map_err(LaunchError::Failed)?;
     let mut command = match &record.how {
         How::Flatpak { app_id, user } => {
-            let mut c = Command::new("flatpak");
+            let mut c = util::command("flatpak");
             c.arg("run");
             c.arg(if *user { "--user" } else { "--system" });
             c.arg(app_id);
@@ -118,11 +118,7 @@ fn detach(command: &mut Command) {
 }
 
 fn program(path: &Path) -> Command {
-    let mut c = Command::new(path);
-    if let Some(dir) = path.parent() {
-        c.current_dir(dir);
-    }
-    c
+    util::command_in(path, path.parent())
 }
 
 /// When the launcher itself runs as an AppImage, its own AppImage settings must not leak into the
@@ -146,7 +142,7 @@ pub fn open_path_or_url(target: &str) -> Result<(), LaunchError> {
         c.arg(target);
         c
     } else {
-        let mut c = Command::new("xdg-open");
+        let mut c = util::command("xdg-open");
         c.arg(target);
         c
     };
