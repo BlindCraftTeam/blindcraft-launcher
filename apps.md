@@ -6,3 +6,4 @@ To add a project, put its GitHub address on a line of its own, for example `http
 
 https://github.com/nvaccess/nvda
 https://github.com/aphtech/brailleblaster
+https://github.com/ONLYOFFICE/DesktopEditors
