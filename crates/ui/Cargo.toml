@@ -1,0 +1,22 @@
+[package]
+name = "blindcraft-ui"
+description = "BlindCraft Launcher: the accessible egui window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blindcraft-core.workspace = true
+blindcraft-native.workspace = true
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# ArtCraft's font index and installer, pinned to the commit ArtCraft Launcher uses.
+craft-font-store = { git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd", features = ["bundled-index"] }
+craft-font-manager = { git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd" }

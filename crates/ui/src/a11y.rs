@@ -1,0 +1,240 @@
+//! Screen reader helpers on top of egui's AccessKit support: real headings, a live status
+//! message, descriptions, a visible focus ring, and scrolling focused controls into view.
+
+use egui::accesskit::{Live, Role};
+use egui::{Response, RichText, Ui};
+
+use crate::theme;
+
+/// A heading the screen reader reports as one (`level` 1 for the window title, 2 for each app).
+pub fn heading(ui: &mut Ui, text: &str, level: usize) -> Response {
+    let size = match level {
+        0 | 1 => 26.0,
+        2 => 21.0,
+        3 => 18.0,
+        _ => 16.0,
+    };
+    let response = ui.label(RichText::new(text).size(size).strong());
+    let label = text.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(Role::Heading);
+        node.set_level(level);
+        node.clear_value();
+        node.set_label(label);
+    });
+    response
+}
+
+/// A paragraph of text that wraps to the window width (1.4.10 Reflow).
+pub fn text(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
+    ui.add(egui::Label::new(text).wrap())
+}
+
+/// Text in the secondary colour.
+pub fn secondary(ui: &mut Ui, text: &str) -> Response {
+    let colour = theme::palette(ui.ctx().theme()).text_secondary;
+    ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap())
+}
+
+/// Error text, marked as an alert so it is read out when it appears.
+pub fn error(ui: &mut Ui, text: &str) -> Response {
+    let colour = theme::palette(ui.ctx().theme()).error;
+    let response = ui.add(egui::Label::new(RichText::new(format!("Problem: {text}")).color(colour)).wrap());
+    let label = format!("Problem: {text}");
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.clear_value();
+        node.set_label(label);
+    });
+    response
+}
+
+/// The status line: a live region, so every new message is announced without moving focus
+/// (4.1.3). `text` must change for a new announcement; the caller adds a counter when the same
+/// message repeats.
+pub fn status(ui: &mut Ui, text: &str) -> Response {
+    let response = ui.add(egui::Label::new(RichText::new(text)).wrap());
+    let label = text.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(Role::Status);
+        node.set_live(Live::Polite);
+        node.clear_value();
+        node.set_label(label);
+    });
+    response
+}
+
+/// Adds a description, read after the control's name ("Installed 0.1.0. Up to date.").
+pub fn describe(ui: &Ui, response: &Response, description: &str) {
+    if description.is_empty() {
+        return;
+    }
+    let description = description.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(description));
+}
+
+/// Draws a high-contrast ring around a focused control and scrolls it into view so it is never
+/// hidden under the header or status bar (2.4.7, 2.4.11).
+pub fn focus_ring(ui: &Ui, response: &Response) {
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    if response.has_focus() {
+        let colour = theme::palette(ui.ctx().theme()).focus;
+        ui.painter().rect_stroke(
+            response.rect.expand(theme::FOCUS_WIDTH + 1.0),
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(theme::FOCUS_WIDTH, colour),
+            egui::StrokeKind::Outside,
+        );
+    }
+}
+
+/// A button with a focus ring and an optional description.
+pub fn button(ui: &mut Ui, text: &str, description: &str) -> Response {
+    let response = ui.add(egui::Button::new(text).min_size(egui::vec2(theme::TARGET, theme::TARGET)));
+    describe(ui, &response, description);
+    focus_ring(ui, &response);
+    response
+}
+
+/// A link to a web page or folder, with a focus ring. Its text says where it goes.
+pub fn link(ui: &mut Ui, text: &str) -> Response {
+    let response = ui.add(egui::Link::new(RichText::new(text).underline()));
+    focus_ring(ui, &response);
+    response
+}
+
+/// A progress bar the screen reader reads as "Downloading TagCraft, 45 percent".
+pub fn progress(ui: &mut Ui, label: &str, fraction: f32) -> Response {
+    let p = theme::palette(ui.ctx().theme());
+    let response = ui.add(
+        egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
+            .fill(p.progress)
+            .desired_height(14.0)
+            .corner_radius(egui::CornerRadius::same(3)),
+    );
+    let label = label.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(label);
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(100.0);
+    });
+    response
+}
+
+/// Names the container a `Ui` belongs to (a panel or dialog), so the screen reader can say which part of
+/// the window focus is in.
+pub fn name_container(ui: &Ui, name: &str) {
+    let panel = ui
+        .stack()
+        .iter()
+        .find(|s| s.is_panel_ui() || s.kind() == Some(egui::UiKind::Modal))
+        .map_or_else(|| ui.unique_id(), |s| s.unique_id);
+    let name = name.to_string();
+    ui.ctx().accesskit_node_builder(panel, |node| node.set_label(name));
+}
+
+/// Gives a control its accessible name when the visible text alone doesn't say enough.
+pub fn name(ui: &Ui, response: &Response, name: &str) {
+    let name = name.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
+}
+
+/// A tab in a tab list: a button the screen reader reports as a tab, selected or not.
+pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let text = if selected { RichText::new(label).strong().underline() } else { RichText::new(label) };
+    let response = ui.add(egui::Button::new(text).selected(selected).min_size(egui::vec2(theme::TARGET, theme::TARGET)));
+    let label = label.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(Role::Tab);
+        node.set_label(label);
+        node.set_selected(selected);
+    });
+    focus_ring(ui, &response);
+    response
+}
+
+/// A button that stays pressed while `on` (Pin, Hidden apps): reported as a toggle button.
+pub fn toggle_button(ui: &mut Ui, label: &str, on: bool, description: &str) -> Response {
+    let response = ui.add(egui::Button::new(label).selected(on).min_size(egui::vec2(theme::TARGET, theme::TARGET)));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+    });
+    describe(ui, &response, description);
+    focus_ring(ui, &response);
+    response
+}
+
+/// The main action of an app (Install, Update, Open): drawn stronger than the others.
+pub fn primary_button(ui: &mut Ui, text: &str, description: &str) -> Response {
+    let p = theme::palette(ui.ctx().theme());
+    let response = ui.add(
+        egui::Button::new(RichText::new(text).strong().color(p.on_primary))
+            .fill(p.primary)
+            .min_size(egui::vec2(theme::TARGET, theme::TARGET)),
+    );
+    describe(ui, &response, description);
+    focus_ring(ui, &response);
+    response
+}
+
+/// An item in a menu.
+pub fn menu_item(ui: &mut Ui, label: &str) -> Response {
+    let response = ui.add(egui::Button::new(label).frame(false).min_size(egui::vec2(ui.available_width(), theme::TARGET)));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(Role::MenuItem));
+    focus_ring(ui, &response);
+    response
+}
+
+/// Gives the container a `Ui` draws into a role and name (a menu, a dialog section).
+pub fn region(ui: &Ui, role: Role, name: &str) {
+    let name = name.to_string();
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(role);
+        node.set_label(name);
+    });
+}
+
+/// Text cut to `lines` lines on screen; the screen reader still gets all of it.
+pub fn text_lines(ui: &mut Ui, text: &str, lines: usize) -> Response {
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_string(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+        ui.available_width(),
+    );
+    job.wrap.max_rows = lines;
+    let response = ui.add(egui::Label::new(job));
+    let full = text.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_value(full);
+    });
+    response
+}
+
+/// A labelled choice from a short list (radio buttons in a group), reported as a radio group.
+pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, label: &str, value: &mut T, options: &[(T, &str)]) -> bool {
+    let before = *value;
+    ui.label(RichText::new(label).strong());
+    ui.scope_builder(egui::UiBuilder::new().accessibility_role(Role::RadioGroup).accessibility_label(label), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (option, text) in options {
+                let r = ui.radio_value(value, *option, *text);
+                focus_ring(ui, &r);
+            }
+        });
+    });
+    *value != before
+}
+
+/// A checkbox with a line of explanation under it.
+pub fn setting_toggle(ui: &mut Ui, label: &str, value: &mut bool, help: &str) -> bool {
+    let r = ui.checkbox(value, label);
+    describe(ui, &r, help);
+    focus_ring(ui, &r);
+    if !help.is_empty() {
+        secondary(ui, help);
+    }
+    ui.add_space(4.0);
+    r.changed()
+}

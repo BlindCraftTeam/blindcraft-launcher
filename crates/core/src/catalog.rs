@@ -1,0 +1,223 @@
+//! The BlindCraft apps.
+//!
+//! The live list comes from the repositories under [`GITHUB_OWNER`]; [`builtin`] is the copy used
+//! when GitHub can't be reached. An app is shown once it has a release.
+
+use serde::Deserialize;
+
+/// The GitHub organisation every BlindCraft app lives under.
+pub const GITHUB_OWNER: &str = "BlindCraftTeam";
+/// The launcher's own repository name (not listed as an app).
+pub const LAUNCHER_REPO_NAME: &str = "blindcraft-launcher";
+/// The launcher's own `owner/repo`.
+pub const LAUNCHER_REPO: &str = "BlindCraftTeam/blindcraft-launcher";
+/// The launcher's display name.
+pub const LAUNCHER_NAME: &str = "BlindCraft Launcher";
+/// The organisation's page on GitHub.
+pub const ORG_URL: &str = "https://github.com/BlindCraftTeam";
+
+/// One BlindCraft app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    /// Lower-case machine name: the repository name lower-cased (`tagcraft`).
+    pub id: String,
+    /// Display name (`TagCraft`).
+    pub name: String,
+    /// What it's for, in one line. May be empty when the repository has no description.
+    pub description: String,
+    /// GitHub `owner/repo` (`BlindCraftTeam/tagcraft`).
+    pub repo: String,
+    /// Flatpak application ids it is known to use, current first.
+    pub flatpak_ids: Vec<String>,
+    /// Its icon (a PNG in its repository), when known.
+    pub icon_url: Option<String>,
+}
+
+impl App {
+    pub fn repo_url(&self) -> String {
+        format!("https://github.com/{}", self.repo)
+    }
+
+    pub fn releases_url(&self) -> String {
+        format!("https://github.com/{}/releases", self.repo)
+    }
+
+    /// The `releases/latest` API address.
+    pub fn latest_release_api(&self) -> String {
+        format!("https://api.github.com/repos/{}/releases/latest", self.repo)
+    }
+
+    /// Does this Flatpak application id belong to this app? Known ids match exactly; any other id
+    /// matches when its last part is the app's name (`io.github.Someone.TagCraft`).
+    pub fn owns_flatpak_id(&self, flatpak_id: &str) -> bool {
+        if self.flatpak_ids.iter().any(|known| known.eq_ignore_ascii_case(flatpak_id)) {
+            return true;
+        }
+        flatpak_id
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.eq_ignore_ascii_case(&self.id))
+    }
+}
+
+/// What is known about the official apps beyond their repository: display name, a description
+/// for repositories that have none, and Flatpak ids.
+struct Known {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    flatpak_ids: &'static [&'static str],
+    /// The icon's path in the repository.
+    icon: Option<&'static str>,
+}
+
+const KNOWN: &[Known] = &[
+    Known {
+        id: "scancraft",
+        name: "ScanCraft",
+        description: "Scan printed pages, recognize the text and read it aloud",
+        flatpak_ids: &["io.github.blindcraftdev.ScanCraft"],
+        icon: Some("flatpak/icons/128.png"),
+    },
+    Known {
+        id: "tagcraft",
+        name: "TagCraft",
+        description: "PDF accessibility editor: tag tree, properties, checker and repair tools",
+        flatpak_ids: &["io.github.BlindCraftTeam.TagCraft"],
+        icon: Some("packaging/icons/tagcraft-128.png"),
+    },
+    Known {
+        id: "braillecraft",
+        name: "BrailleCraft",
+        description: "Braille translation and embossing for Windows, Linux, Mac and the web",
+        flatpak_ids: &[],
+        icon: None,
+    },
+];
+
+/// The built-in list: the apps known when this launcher was built.
+pub fn builtin() -> Vec<App> {
+    let repo_names = [("scancraft", "ScanCraft"), ("tagcraft", "tagcraft"), ("braillecraft", "braillecraft")];
+    repo_names
+        .iter()
+        .map(|(id, repo)| app_from_repo(repo, None, KNOWN.iter().find(|k| k.id == *id)))
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct RepoJson {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    fork: bool,
+    #[serde(default)]
+    private: bool,
+}
+
+/// Errors reading GitHub's reply.
+#[derive(Debug)]
+pub struct ParseError(pub String);
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GitHub's reply could not be read: {}", self.0)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// The apps in a `GET /orgs/{org}/repos` reply: every public repository that isn't archived, a
+/// fork, the launcher itself or a `.github` profile repository. Sorted by name.
+pub fn from_org_repos(json: &str) -> Result<Vec<App>, ParseError> {
+    let repos: Vec<RepoJson> = serde_json::from_str(json).map_err(|e| ParseError(e.to_string()))?;
+    let mut apps: Vec<App> = repos
+        .into_iter()
+        .filter(|r| !r.archived && !r.fork && !r.private)
+        .filter(|r| !r.name.eq_ignore_ascii_case(LAUNCHER_REPO_NAME) && !r.name.starts_with('.'))
+        .map(|r| {
+            let id = r.name.to_ascii_lowercase();
+            app_from_repo(&r.name, r.description.as_deref(), KNOWN.iter().find(|k| k.id == id))
+        })
+        .collect();
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(apps)
+}
+
+fn app_from_repo(repo_name: &str, description: Option<&str>, known: Option<&Known>) -> App {
+    let id = repo_name.to_ascii_lowercase();
+    let description = description
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .or_else(|| known.map(|k| k.description.to_string()))
+        .unwrap_or_default();
+    App {
+        name: known.map_or_else(|| display_name(repo_name), |k| k.name.to_string()),
+        description,
+        repo: format!("{GITHUB_OWNER}/{repo_name}"),
+        flatpak_ids: known.map_or_else(Vec::new, |k| k.flatpak_ids.iter().map(|s| s.to_string()).collect()),
+        icon_url: known.and_then(|k| k.icon).map(|path| format!("https://raw.githubusercontent.com/{GITHUB_OWNER}/{repo_name}/HEAD/{path}")),
+        id,
+    }
+}
+
+/// A display name for a repository the launcher doesn't know yet: `notecraft` → `NoteCraft`,
+/// `braille-tools` → `Braille Tools`, `ScanCraft` stays `ScanCraft`.
+pub fn display_name(repo_name: &str) -> String {
+    let words: Vec<String> = repo_name
+        .split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut out = String::new();
+            let lower = w.to_ascii_lowercase();
+            let (stem, craft) = match lower.strip_suffix("craft") {
+                Some(stem) if !stem.is_empty() && w.chars().all(|c| !c.is_ascii_uppercase()) => (stem.to_string(), true),
+                _ => (w.to_string(), false),
+            };
+            let mut chars = stem.chars();
+            if let Some(first) = chars.next() {
+                out.extend(first.to_uppercase());
+                out.push_str(chars.as_str());
+            }
+            if craft {
+                out.push_str("Craft");
+            }
+            out
+        })
+        .collect();
+    words.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_names() {
+        assert_eq!(display_name("notecraft"), "NoteCraft");
+        assert_eq!(display_name("ScanCraft"), "ScanCraft");
+        assert_eq!(display_name("braille-tools"), "Braille Tools");
+        assert_eq!(display_name("craft"), "Craft");
+    }
+
+    #[test]
+    fn builtin_has_the_three_apps() {
+        let apps = builtin();
+        let names: Vec<_> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["ScanCraft", "TagCraft", "BrailleCraft"]);
+        assert_eq!(apps[0].repo, "BlindCraftTeam/ScanCraft");
+        assert_eq!(apps[1].id, "tagcraft");
+        assert!(!apps[0].description.is_empty());
+    }
+
+    #[test]
+    fn flatpak_ids() {
+        let tag = builtin().remove(1);
+        assert!(tag.owns_flatpak_id("io.github.BlindCraftTeam.TagCraft"));
+        assert!(tag.owns_flatpak_id("org.example.tagcraft"));
+        assert!(!tag.owns_flatpak_id("io.github.BlindCraftTeam.ScanCraft"));
+    }
+}

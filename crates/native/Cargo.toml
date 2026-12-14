@@ -1,0 +1,21 @@
+[package]
+name = "blindcraft-native"
+description = "BlindCraft Launcher: network, downloads, installs and launching on the desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blindcraft-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+dirs.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+tar.workspace = true
+zip.workspace = true

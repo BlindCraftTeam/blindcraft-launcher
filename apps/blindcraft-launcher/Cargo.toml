@@ -1,0 +1,23 @@
+[package]
+name = "blindcraft-launcher"
+description = "Install, update and open the BlindCraft Team's apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blindcraft-core.workspace = true
+blindcraft-native.workspace = true
+blindcraft-ui.workspace = true
+egui.workspace = true
+notify-rust = "4"
+
+# The tray icon. On Linux it talks StatusNotifierItem over D-Bus directly (no GTK).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = "0.26"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.26", default-features = false, features = ["ksni"] }

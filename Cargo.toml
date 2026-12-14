@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/native",
+    "crates/ui",
+    "apps/blindcraft-launcher",
+    "apps/blindcraft-launcher-web",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["The BlindCraft Team"]
+repository = "https://github.com/BlindCraftTeam/blindcraft-launcher"
+rust-version = "1.90"
+
+[workspace.dependencies]
+blindcraft-core = { path = "crates/core" }
+blindcraft-native = { path = "crates/native" }
+blindcraft-ui = { path = "crates/ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+dirs = "7"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11", "persistence"] }
+egui = "0.37"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[patch.crates-io]
+accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
