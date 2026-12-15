@@ -59,6 +59,8 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False rustup gcc rpm-build git
           rustup-init -y --profile minimal --default-toolchain stable
+          # The image may set no PATH of its own: keep the system's folders on it beside Rust's.
+          echo "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - name: Build the test program
@@ -225,6 +227,8 @@ jobs:
         run: |
           apt-get update && apt-get install -y gcc git curl ca-certificates
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          # The image may set no PATH of its own: keep the system's folders on it beside Rust's.
+          echo "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -269,6 +273,8 @@ jobs:
         run: |
           ${{ matrix.tools }}
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          # The image may set no PATH of its own: keep the system's folders on it beside Rust's.
+          echo "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
