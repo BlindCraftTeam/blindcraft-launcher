@@ -1,0 +1,44 @@
+# BlindCraft Launcher for Fedora, Red Hat, Rocky, Alma and openSUSE, packed from the program the
+# release workflow builds (packaging/rpm/build.sh). Install the result with:
+#   sudo dnf install ./blindcraft-launcher-<version>-1.x86_64.rpm   (or zypper install)
+%global debug_package %{nil}
+%global __strip /bin/true
+
+Name:           blindcraft-launcher
+Version:        @VERSION@
+Release:        1
+Summary:        Install, update and open the BlindCraft Team's apps
+License:        MIT OR Apache-2.0
+URL:            https://github.com/BlindCraftTeam/blindcraft-launcher
+ExclusiveArch:  x86_64
+# The libraries the window opens at run time, by their file names, so the same package installs
+# on Fedora, Red Hat and openSUSE, whose packages for them have different names.
+Requires:       libxkbcommon.so.0()(64bit)
+Requires:       libxkbcommon-x11.so.0()(64bit)
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libwayland-egl.so.1()(64bit)
+Requires:       libEGL.so.1()(64bit)
+Requires:       libGL.so.1()(64bit)
+Requires:       libX11.so.6()(64bit)
+Requires:       libXcursor.so.1()(64bit)
+Requires:       libXrandr.so.2()(64bit)
+Requires:       libXi.so.6()(64bit)
+Recommends:     flatpak
+
+%description
+BlindCraft Launcher installs, updates and opens the BlindCraft Team's apps: ScanCraft, TagCraft
+and BrailleCraft, along with other useful projects the team lists. Every screen works with screen
+readers and with the keyboard alone, and is built to meet WCAG 2.2 at levels A and AA.
+
+%install
+sh %{_srcroot}/packaging/linux/install-files.sh %{_srcroot}/target/release/blindcraft-launcher %{buildroot}/usr
+install -Dm644 %{_srcroot}/README.md %{buildroot}/usr/share/doc/blindcraft-launcher/README.md
+install -Dm644 %{_srcroot}/ACCESSIBILITY.md %{buildroot}/usr/share/doc/blindcraft-launcher/ACCESSIBILITY.md
+
+%files
+/usr/bin/blindcraft-launcher
+/usr/share/applications/io.github.BlindCraftTeam.Launcher.desktop
+/usr/share/metainfo/io.github.BlindCraftTeam.Launcher.metainfo.xml
+/usr/share/icons/hicolor/*/apps/io.github.BlindCraftTeam.Launcher.png
+/usr/share/doc/blindcraft-launcher/README.md
+/usr/share/doc/blindcraft-launcher/ACCESSIBILITY.md

@@ -1,5 +1,5 @@
-# Builds BlindCraft Launcher's installers: Flatpak, Debian, Arch, Windows (NSIS setup.exe) and
-# macOS (unsigned universal disk image).
+# Builds BlindCraft Launcher's installers: Flatpak, Debian, RPM (Fedora, Red Hat, openSUSE), Arch,
+# Windows (NSIS setup.exe) and macOS (unsigned universal disk image).
 # - Pushing a version tag (v0.1.1) builds them all and attaches them to that tag's release
 #   (made as a draft when it doesn't exist yet).
 # - Running it by hand builds them all as downloadable workflow files; give a release tag to
@@ -66,6 +66,31 @@ jobs:
           name: debian
           path: dist/*
 
+  rpm:
+    # Rocky Linux 9 (glibc 2.34), so one package runs on Fedora, Red Hat, Rocky, Alma and openSUSE.
+    runs-on: ubuntu-24.04
+    container: rockylinux:9
+    steps:
+      - name: Tools
+        run: |
+          dnf install -y gcc rpm-build git
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --release --locked -p blindcraft-launcher
+      - name: Make the .rpm
+        run: |
+          echo "Newest glibc the program needs: $(objdump -T target/release/blindcraft-launcher | grep -o 'GLIBC_[0-9.]*' | sort -uV | sed -n '$p')"
+          sh packaging/rpm/build.sh
+          rpm -qip dist/*.rpm
+          rpm -qp --requires dist/*.rpm
+          rpm -qlp dist/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: dist/*
+
   arch:
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
@@ -130,7 +155,7 @@ jobs:
           path: dist/*
 
   release:
-    needs: [flatpak, debian, arch, windows, macos]
+    needs: [flatpak, debian, rpm, arch, windows, macos]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     runs-on: ubuntu-24.04
     steps:

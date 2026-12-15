@@ -194,3 +194,76 @@ jobs:
       - name: The launcher's log
         if: always()
         run: cat "$RUNNER_TEMP"/*/logs/*.log "$HOME"/.local/share/bc-test/data/logs/*.log || true
+
+  launcher-rpm:
+    # The launcher's own .rpm, made as the release makes it (release.yml, packaging/rpm).
+    runs-on: ubuntu-24.04
+    container: rockylinux:9
+    timeout-minutes: 40
+    steps:
+      - name: Tools
+        run: |
+          dnf install -y gcc rpm-build git
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --release --locked -p blindcraft-launcher
+      - name: Make the .rpm
+        run: |
+          sh packaging/rpm/build.sh
+          rpm -qip dist/*.rpm
+          rpm -qp --requires dist/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-rpm
+          path: dist/*.rpm
+
+  launcher-rpm-installs:
+    # The launcher's .rpm installed on Fedora (dnf) and openSUSE (zypper): through the launcher's
+    # own install code, then as a person installs it, and the installed launcher started.
+    needs: launcher-rpm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: fedora
+            image: fedora:latest
+            tools: dnf install -y gcc git tar
+            install: dnf install -y
+          - system: opensuse
+            image: opensuse/tumbleweed
+            tools: zypper --non-interactive install gcc git tar gzip curl
+            install: zypper --non-interactive install --allow-unsigned-rpm
+    container: ${{ matrix.image }}
+    steps:
+      - name: Tools
+        run: |
+          ${{ matrix.tools }}
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-rpm
+          path: dist
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: The launcher's .rpm through the launcher's own install code (as root)
+        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/rpm" target/debug/examples/platform_check "$(ls "$PWD"/dist/*.rpm)"
+      - name: The launcher's .rpm installed as a person would, then started
+        run: |
+          ${{ matrix.install }} "$(ls "$PWD"/dist/*.rpm)"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"platform-tests","version":"1"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/run" timeout 60 /usr/bin/blindcraft-launcher --mcp > answers.txt
+          cat answers.txt
+          grep -q '"protocolVersion"' answers.txt
+          grep -q '"install_app"' answers.txt
+          echo "$(date +%H:%M:%S) ok: the installed launcher started on ${{ matrix.system }} and answered"
+      - name: The launcher's log
+        if: always()
+        run: cat "$RUNNER_TEMP"/*/logs/*.log || true

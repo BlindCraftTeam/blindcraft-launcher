@@ -1,6 +1,8 @@
 //! Updating the launcher itself: download the new release's build for this copy's kind
-//! (AppImage, Flatpak, Windows installer, macOS disk image), check its SHA-256, put it in place
-//! of this copy, start it, and quit. Any other kind of copy gets a Download button instead.
+//! (AppImage, Flatpak, a .deb, .rpm or Arch package, Windows installer, macOS disk image), check
+//! its SHA-256, put it in place of this copy, start it, and quit. A system package is installed
+//! with the system's package tool, through its password prompt, as the launcher installs other
+//! apps' packages. Any other kind of copy gets a Download button instead.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -18,6 +20,19 @@ enum Copy {
     Flatpak(String),
     Windows,
     MacApp(PathBuf),
+    /// Installed from the system's own kind of package (`/usr/bin/blindcraft-launcher`).
+    SystemPackage(PackageKind),
+}
+
+/// The package the launcher's own .deb, .rpm and Arch package are called.
+const PACKAGE: &str = "blindcraft-launcher";
+
+/// A Linux copy installed from a system package: its program is the one a package put in
+/// `/usr/bin`, the system takes that `kind` of package, and its package tool lists the
+/// launcher's package (`listed`).
+fn system_copy(exe: &std::path::Path, kind: Option<PackageKind>, listed: impl FnOnce(PackageKind) -> bool) -> Option<Copy> {
+    let kind = kind?;
+    (exe == std::path::Path::new("/usr/bin/blindcraft-launcher") && listed(kind)).then_some(Copy::SystemPackage(kind))
 }
 
 fn this_copy() -> Option<Copy> {
@@ -33,7 +48,12 @@ fn this_copy() -> Option<Copy> {
             let exe = std::env::current_exe().ok()?;
             exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(|p| Copy::MacApp(p.to_path_buf()))
         }
-        Os::Linux => None,
+        Os::Linux => {
+            let exe = std::env::current_exe().ok()?;
+            system_copy(&exe, blindcraft_native::install::system::system_kind(), |kind| {
+                blindcraft_native::install::system::manager_for(kind).is_some_and(|m| blindcraft_native::install::system::is_installed(m, PACKAGE))
+            })
+        }
     }
 }
 
@@ -45,6 +65,7 @@ fn asset_for(release: &Release, copy: &Copy) -> Option<(Asset, FileInfo)> {
         Copy::Flatpak(_) => PackageKind::Flatpak,
         Copy::Windows => PackageKind::SetupExe,
         Copy::MacApp(_) => PackageKind::Dmg,
+        Copy::SystemPackage(kind) => *kind,
     };
     platform::downloads(&release.assets)
         .into_iter()
@@ -139,6 +160,34 @@ fn apply(copy: &Copy, file: &std::path::Path) -> Result<(), String> {
             let _ = std::fs::remove_dir_all(&old);
             std::process::Command::new("open").arg("-n").arg(bundle).spawn().map_err(|e| e.to_string())?;
         }
+        Copy::SystemPackage(kind) => {
+            let launcher = blindcraft_core::App {
+                id: PACKAGE.into(),
+                name: blindcraft_core::catalog::LAUNCHER_NAME.into(),
+                description: String::new(),
+                repo: blindcraft_core::catalog::LAUNCHER_REPO.into(),
+                publisher: "BlindCraft Team".into(),
+                flatpak_ids: Vec::new(),
+                icon_url: None,
+            };
+            blindcraft_native::install::system::install_package(&launcher, *kind, file).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(file);
+            std::process::Command::new("/usr/bin/blindcraft-launcher").arg("--after-update").spawn().map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_from_a_system_package_updates_through_its_package_tool() {
+        let usr = std::path::Path::new("/usr/bin/blindcraft-launcher");
+        assert_eq!(system_copy(usr, Some(PackageKind::Rpm), |_| true), Some(Copy::SystemPackage(PackageKind::Rpm)));
+        assert_eq!(system_copy(usr, Some(PackageKind::Deb), |_| false), None, "the package tool doesn't list it: someone copied the program there");
+        assert_eq!(system_copy(std::path::Path::new("/home/a/bin/blindcraft-launcher"), Some(PackageKind::Deb), |_| true), None);
+        assert_eq!(system_copy(usr, None, |_| true), None, "the system takes no package the launcher can install");
+    }
 }

@@ -178,7 +178,7 @@ fn last_line(text: &str) -> &str {
 }
 
 /// The package tool used for `kind` here, as recorded.
-fn manager_for(kind: PackageKind) -> Option<&'static str> {
+pub fn manager_for(kind: PackageKind) -> Option<&'static str> {
     match kind {
         PackageKind::Deb => Some("apt"),
         PackageKind::Rpm if system_tool("dnf").is_some() => Some("dnf"),
