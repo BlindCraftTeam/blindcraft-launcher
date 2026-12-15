@@ -24,7 +24,11 @@ use blindcraft_native::log;
 use crate::a11y;
 use crate::app::{FocusTarget, LauncherApp};
 use crate::theme;
+use crate::widgets::{self, Kind};
 
+/// The Craft apps' font preview server (ArtCraft Launcher's default), used while neither
+/// `CRAFT_FONT_PREVIEW_URL` nor the font store's setting names another.
+pub(crate) const DEFAULT_PREVIEW_SERVICE: &str = "https://fonts.artcraft.build";
 /// Families shown at a time; "Show more" adds this many.
 const PAGE: usize = 40;
 /// How long after the last keystroke or filter change the number of matches is announced.
@@ -51,40 +55,28 @@ pub(crate) enum Order {
     Styles,
 }
 
-impl Order {
-    const ALL: [Order; 3] = [Order::Catalog, Order::Name, Order::Styles];
-
-    fn label(self) -> &'static str {
-        match self {
-            Order::Catalog => "Default order",
-            Order::Name => "Name",
-            Order::Styles => "Most styles",
-        }
-    }
-}
-
 /// One family on the page.
 #[derive(Clone, Debug)]
-struct Row {
-    family: String,
+pub(crate) struct Row {
+    pub(crate) family: String,
     /// The index's source id; empty for a family found only on this computer.
-    source_id: String,
+    pub(crate) source_id: String,
     /// The source's name (`Google Fonts`), or "On this computer".
-    source: String,
+    pub(crate) source: String,
     /// Lower case (`sans serif`); empty when unknown.
-    category: String,
-    designer: String,
-    license: String,
-    styles: usize,
-    variable: bool,
-    bytes: u64,
-    scripts: Vec<String>,
+    pub(crate) category: String,
+    pub(crate) designer: String,
+    pub(crate) license: String,
+    pub(crate) styles: usize,
+    pub(crate) variable: bool,
+    pub(crate) bytes: u64,
+    pub(crate) scripts: Vec<String>,
     /// The family's folder in the store; empty for a family not in an index.
-    dir: String,
+    pub(crate) dir: String,
     /// Installed on this computer (in the font store or the system's fonts).
-    installed: bool,
+    pub(crate) installed: bool,
     /// In the font store, so it can be removed here.
-    in_store: bool,
+    pub(crate) in_store: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,7 +96,7 @@ pub(crate) struct Fonts {
     started: bool,
     error: Option<String>,
     section: Section,
-    query: String,
+    pub(crate) query: String,
     category: String,
     source: String,
     script: String,
@@ -120,6 +112,17 @@ pub(crate) struct Fonts {
     specimen_bytes: usize,
     /// The installed fonts have been marked once; later rescans keep the list on screen.
     marked: bool,
+    /// Rows instead of cards.
+    pub(crate) list_view: bool,
+    /// The preview bar's text (empty for the default sentence) and size in points.
+    sample: String,
+    size: u16,
+    /// Small previews of fonts not installed, fetched from the font store's preview service.
+    previews: Option<craft_font_store::preview::Previews>,
+    preview_ok: bool,
+    check_preview_after: f64,
+    pending_previews: std::collections::HashMap<craft_font_store::preview::PreviewKey, String>,
+    requested: BTreeSet<String>,
 }
 
 impl Default for Fonts {
@@ -148,13 +151,21 @@ impl Default for Fonts {
             specimens: BTreeSet::new(),
             specimen_bytes: 0,
             marked: false,
+            list_view: false,
+            sample: String::new(),
+            size: 36,
+            previews: None,
+            preview_ok: false,
+            check_preview_after: 0.0,
+            pending_previews: std::collections::HashMap::new(),
+            requested: BTreeSet::new(),
         }
     }
 }
 
 /// The folders in the store that hold the index family whose folder is `dir` (as ArtCraft
 /// Launcher finds them: the shallowest matches, so another source's `<source>/abel` isn't taken).
-fn store_folder(families: Vec<(String, Vec<PathBuf>)>, dir: &str) -> Vec<PathBuf> {
+pub(crate) fn store_folder(families: Vec<(String, Vec<PathBuf>)>, dir: &str) -> Vec<PathBuf> {
     if dir.is_empty() {
         return Vec::new();
     }
@@ -169,7 +180,7 @@ fn sentence_case(text: &str) -> String {
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
-fn rows_of(index: &Index) -> Vec<Row> {
+pub(crate) fn rows_of(index: &Index) -> Vec<Row> {
     index
         .families()
         .iter()
@@ -191,7 +202,7 @@ fn rows_of(index: &Index) -> Vec<Row> {
         .collect()
 }
 
-fn license_name(code: &str) -> &str {
+pub(crate) fn license_name(code: &str) -> &str {
     match code {
         "OFL" => "SIL Open Font License",
         "APACHE2" => "Apache License 2.0",
@@ -204,8 +215,10 @@ impl Fonts {
     fn store(&mut self) -> Arc<dyn Installer> {
         let catalog = Arc::clone(&self.catalog);
         Arc::clone(self.store.get_or_insert_with(|| match SuiteStore::for_user(catalog) {
-            // As ArtCraft Launcher: downloads are allowed until the user turns them off.
-            Some(store) => Arc::new(store.with_default_network(craft_font_store::Network::On)),
+            // As ArtCraft Launcher: downloads are allowed until the user turns them off, and the
+            // samples of fonts not installed come from ArtCraft's preview server, unless
+            // `CRAFT_FONT_PREVIEW_URL` or the font store's own setting names another.
+            Some(store) => Arc::new(store.with_default_preview_service(DEFAULT_PREVIEW_SERVICE).with_default_network(craft_font_store::Network::On)),
             None => Arc::new(NoStore),
         }))
     }
@@ -421,9 +434,70 @@ impl Fonts {
     }
 }
 
+impl Fonts {
+    /// The font to draw `row`'s sample in: the installed family itself, or a small preview of a
+    /// family not installed (fetched once, in the background). Figtree until it has arrived.
+    fn typeface(&mut self, ctx: &egui::Context, row: &Row) -> FontFamily {
+        if row.installed {
+            return self.specimen(ctx, &row.family).unwrap_or(FontFamily::Proportional);
+        }
+        let key = format!("preview/{}", row.family);
+        let family = FontFamily::Name(key.clone().into());
+        if ctx.fonts(|f| f.definitions().families.contains_key(&family)) {
+            return family;
+        }
+        if self.requested.contains(&key) || self.specimen_bytes >= SPECIMEN_BYTES || !self.preview_ok {
+            return FontFamily::Proportional;
+        }
+        use craft_font_store::preview::{Instance, PreviewKey, Subset};
+        if let Some(pool) = &self.previews
+            && let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&row.source_id, &row.family))
+            && f.is_curated()
+            && let Some(file) = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))
+            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
+        {
+            self.requested.insert(key.clone());
+            self.pending_previews.insert(preview.clone(), key);
+            pool.request(preview, 0);
+        }
+        FontFamily::Proportional
+    }
+
+    /// Starts the preview service once and takes in the previews that have arrived.
+    fn poll_previews(&mut self, ctx: &egui::Context) {
+        if self.previews.is_none() {
+            let store = self.store();
+            let wake = ctx.clone();
+            self.previews = Some(
+                craft_font_store::preview::Previews::new(store as Arc<dyn craft_font_store::PreviewStore>).on_ready(move || wake.request_repaint()),
+            );
+        }
+        let Some(pool) = &self.previews else { return };
+        let now = ctx.input(|i| i.time);
+        if now >= self.check_preview_after {
+            self.preview_ok = pool.available();
+            self.check_preview_after = now + 3.0;
+        }
+        for result in pool.poll() {
+            if let Some(name) = self.pending_previews.remove(&result.key)
+                && let Ok(bytes) = result.font
+                && self.specimen_bytes + bytes.len() <= SPECIMEN_BYTES
+            {
+                use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+                self.specimen_bytes += bytes.len();
+                ctx.add_font(FontInsert::new(
+                    &name,
+                    egui::FontData::from_owned(bytes),
+                    vec![InsertFontFamily { family: FontFamily::Name(name.clone().into()), priority: FontPriority::Highest }],
+                ));
+            }
+        }
+    }
+}
+
 /// Installs a family and, as its "available to all programs" choice asks, copies it into the
 /// user's font folder (ArtCraft Launcher's steps).
-fn install(store: &dyn Installer, index: &Index, source: &str, name: &str, dir: &str) -> Result<String, String> {
+pub(crate) fn install(store: &dyn Installer, index: &Index, source: &str, name: &str, dir: &str) -> Result<String, String> {
     let family = index.family_from(source, name).ok_or_else(|| format!("{name} is no longer in the list of fonts."))?;
     store.install(index, family, &mut |_| {}).map_err(|e| format!("{name} was not installed: {e}"))?;
     let folder = store_folder(store.store_families(), dir);
@@ -448,11 +522,16 @@ fn install(store: &dyn Installer, index: &Index, source: &str, name: &str, dir: 
 }
 
 impl LauncherApp {
+    /// The Fonts page, as ArtCraft Launcher's (`font_grid` there, MIT OR Apache-2.0): All fonts /
+    /// Installed / Favorites with the count, categories, Filters and the view on one row; the
+    /// preview bar; then the fonts as cards or rows, each drawn in its own typeface.
     pub(crate) fn fonts_page(&mut self, ui: &mut Ui) {
         self.fonts.refresh();
         if !self.fonts.ready() || self.fonts.rescanning() || self.fonts.job.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
+        let ctx = ui.ctx().clone();
+        self.fonts.poll_previews(&ctx);
         self.take_font_job();
         let favourites = self.settings.font_favourites.clone();
         let shown = self.fonts.shown(&favourites);
@@ -465,37 +544,70 @@ impl LauncherApp {
                 ui.ctx().request_repaint_after(ANNOUNCE_AFTER);
             }
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            a11y::heading(ui, "Fonts", 2);
-            a11y::secondary(
-                ui,
-                "Google Fonts and Noto, from the font store every Craft app shares. Fonts are checked before they are installed.",
-            );
-            ui.add_space(4.0);
-            self.font_sections(ui, &favourites);
-            self.font_filters(ui);
-            self.font_choices(ui);
+        let before = (
+            self.fonts.query.clone(),
+            self.fonts.category.clone(),
+            self.fonts.source.clone(),
+            self.fonts.script.clone(),
+            self.fonts.variable_only,
+            self.fonts.order,
+            self.fonts.section,
+        );
+        egui::ScrollArea::vertical().id_salt("fonts-page").auto_shrink([false, false]).show(ui, |ui| {
+            self.font_toolbar(ui, shown.len());
+            ui.add_space(18.0);
+            self.preview_bar(ui);
             if let Some(err) = self.fonts.error.clone() {
-                a11y::error(ui, &err);
+                ui.add_space(8.0);
+                crate::a11y::error(ui, &err);
             }
-            ui.add_space(6.0);
+            if !self.fonts.downloads_allowed() {
+                ui.add_space(8.0);
+                ui.label(RichText::new("Font downloads are turned off. Turn them on in Settings, Fonts.").color(theme::Tokens::get(ui.ctx()).muted));
+            }
+            ui.add_space(18.0);
             if !self.fonts.ready() {
-                a11y::text(ui, "Reading the list of fonts…");
+                ui.label(RichText::new("Reading the list of fonts…").color(theme::Tokens::get(ui.ctx()).muted));
                 return;
             }
-            let total = self.fonts.rows.len();
-            let count = if shown.len() == total { format!("{total} fonts") } else { format!("{} of {total} fonts", shown.len()) };
-            a11y::secondary(ui, &count);
             if shown.is_empty() {
-                a11y::text(ui, "No fonts match.");
-                if self.fonts.filtered() && a11y::button(ui, "Clear filters", "Shows every font again.").clicked() {
+                ui.label(RichText::new("No fonts found").color(theme::Tokens::get(ui.ctx()).muted));
+                if self.fonts.filtered() && widgets::button(ui, "Clear filters", Kind::Secondary, 0.0).clicked() {
                     self.fonts.clear_filters();
-                    self.fonts.changed = Some(Instant::now());
                 }
                 return;
             }
-            self.font_list(ui, &shown, &favourites);
+            let limit = self.fonts.limit.min(shown.len());
+            if self.fonts.list_view {
+                self.font_rows(ui, &shown[..limit], &favourites);
+            } else {
+                self.font_cards(ui, &shown[..limit], &favourites);
+            }
+            let left = shown.len() - limit;
+            if left > 0 {
+                ui.add_space(16.0);
+                let more = PAGE.min(left);
+                let label = format!("Show {more} more ({left} not shown)");
+                if widgets::button(ui, &label, Kind::Secondary, 0.0).clicked() {
+                    self.fonts.limit += PAGE;
+                    self.set_status(format!("{} fonts shown.", limit + more));
+                }
+            }
+            ui.add_space(24.0);
         });
+        let after = (
+            self.fonts.query.clone(),
+            self.fonts.category.clone(),
+            self.fonts.source.clone(),
+            self.fonts.script.clone(),
+            self.fonts.variable_only,
+            self.fonts.order,
+            self.fonts.section,
+        );
+        if before != after {
+            self.fonts.limit = PAGE;
+            self.fonts.changed = Some(Instant::now());
+        }
     }
 
     fn take_font_job(&mut self) {
@@ -519,262 +631,512 @@ impl LauncherApp {
                 self.fonts.error = Some(text);
             }
         }
-        // Focus goes to the family's button again: Remove after an install, Install after a removal.
         let _ = work;
         self.focus = Some(FocusTarget::Named(format!("font:{family}")));
     }
 
-    /// All fonts / Installed / Favourites, as tabs.
-    fn font_sections(&mut self, ui: &mut Ui, favourites: &BTreeSet<String>) {
+    /// All fonts / Installed / Favorites at the left; the count, categories, Filters and the view
+    /// at the right.
+    fn font_toolbar(&mut self, ui: &mut Ui, shown: usize) {
+        let t = theme::Tokens::get(ui.ctx());
         let installed = self.fonts.rows.iter().filter(|r| r.installed).count();
         let ready = self.fonts.ready();
-        ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Font sections"), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let sections = [
-                    (Section::All, "All fonts".to_string()),
-                    (Section::Installed, if ready { format!("Installed ({installed})") } else { "Installed".into() }),
-                    (Section::Favourites, format!("Favourites ({})", favourites.len())),
-                ];
-                for (section, label) in sections {
-                    let selected = self.fonts.section == section;
-                    if a11y::tab(ui, &label, selected).clicked() && !selected {
-                        self.fonts.section = section;
-                        self.fonts.limit = PAGE;
-                        self.fonts.changed = Some(Instant::now());
-                    }
+        ui.horizontal(|ui| {
+            let sections = [
+                (Section::All, widgets::Cell { label: "All fonts", tip: "", count: None }),
+                (Section::Installed, widgets::Cell { label: "Installed", tip: "", count: ready.then_some(installed) }),
+                (Section::Favourites, widgets::Cell { label: "Favorites", tip: "", count: None }),
+            ];
+            ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Font sections"), |ui| {
+                widgets::cells(ui, &mut self.fonts.section, &sections, widgets::toolbar_h(ui));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (glyph, current, next) = if self.fonts.list_view { ("list", "List", "Grid") } else { ("layout-grid", "Grid", "List") };
+                if widgets::view_button(ui, glyph, current, next).clicked() {
+                    self.fonts.list_view = !self.fonts.list_view;
+                    self.set_status(format!("Fonts as a {}.", next.to_lowercase()));
+                }
+                self.filters_button(ui);
+                ui.scope(|ui| {
+                    widgets::dropdown_style(ui);
+                    let categories: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.category.clone()).filter(|c| !c.is_empty()).collect();
+                    let shown_text = if self.fonts.category.is_empty() { "All categories".to_string() } else { self.fonts.category.clone() };
+                    let r = egui::ComboBox::from_id_salt("font-category")
+                        .selected_text(RichText::new(shown_text).size(13.0))
+                        .show_ui(ui, |ui| {
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                            ui.selectable_value(&mut self.fonts.category, String::new(), "All categories");
+                            for c in &categories {
+                                ui.selectable_value(&mut self.fonts.category, c.clone(), c.as_str());
+                            }
+                        })
+                        .response;
+                    crate::a11y::name(ui, &r, "Category");
+                    widgets::paint_focus(ui, &r, &t);
+                });
+                if ready {
+                    let total = self.fonts.rows.len();
+                    let count = if shown == total { format!("{total} fonts") } else { format!("{shown} of {total} fonts") };
+                    ui.label(RichText::new(count).small().color(t.muted));
                 }
             });
         });
     }
 
-    /// Search, category, source, script, variable only and sort.
-    fn font_filters(&mut self, ui: &mut Ui) {
-        let before = (
-            self.fonts.query.clone(),
-            self.fonts.category.clone(),
-            self.fonts.source.clone(),
-            self.fonts.script.clone(),
-            self.fonts.variable_only,
-            self.fonts.order,
-        );
-        ui.horizontal_wrapped(|ui| {
-            let hint = "Search fonts";
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.fonts.query)
-                    .hint_text(hint)
-                    .desired_width(240.0)
-                    .min_size(egui::vec2(160.0, theme::TARGET)),
-            );
-            a11y::name(ui, &response, hint);
-            a11y::describe(ui, &response, "Searches font names and designers.");
-            a11y::focus_ring(ui, &response);
-            if !self.fonts.query.is_empty() && a11y::button(ui, "Clear search", "Shows every font again.").clicked() {
-                self.fonts.query.clear();
-                response.request_focus();
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            let categories: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.category.clone()).filter(|c| !c.is_empty()).collect();
-            combo(ui, "Category", "All categories", &mut self.fonts.category, categories.iter().map(|c| (c.clone(), sentence_case(c))));
-            let sources: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.source.clone()).collect();
-            combo(ui, "Source", "All sources", &mut self.fonts.source, sources.iter().map(|s| (s.clone(), s.clone())));
-            let scripts: Vec<(String, String)> =
-                self.fonts.index.as_ref().map(|i| i.scripts().iter().map(|s| (s.id.clone(), s.name.clone())).collect()).unwrap_or_default();
-            combo(ui, "Writing system", "All writing systems", &mut self.fonts.script, scripts.into_iter());
-            ui.label("Sort");
-            let response = egui::ComboBox::from_id_salt("font-sort")
-                .selected_text(self.fonts.order.label())
-                .show_ui(ui, |ui| {
-                    for order in Order::ALL {
-                        let r = ui.selectable_value(&mut self.fonts.order, order, order.label());
-                        a11y::focus_ring(ui, &r);
-                    }
-                })
-                .response;
-            a11y::name(ui, &response, "Sort");
-            a11y::focus_ring(ui, &response);
-            let r = ui.checkbox(&mut self.fonts.variable_only, "Variable fonts only");
-            a11y::describe(ui, &r, "Shows only fonts whose weight or width can be set to any value.");
-            a11y::focus_ring(ui, &r);
-            if self.fonts.filtered() && a11y::button(ui, "Clear filters", "Shows every font again.").clicked() {
-                self.fonts.clear_filters();
-            }
-        });
-        let after = (
-            self.fonts.query.clone(),
-            self.fonts.category.clone(),
-            self.fonts.source.clone(),
-            self.fonts.script.clone(),
-            self.fonts.variable_only,
-            self.fonts.order,
-        );
-        if before != after {
-            self.fonts.limit = PAGE;
-            self.fonts.changed = Some(Instant::now());
+    /// "Filters" (with the number in use), opening a panel: search, writing system, source, variable
+    /// only, the order, and how many fonts match.
+    fn filters_button(&mut self, ui: &mut Ui) {
+        let t = theme::Tokens::get(ui.ctx());
+        let active = usize::from(self.fonts.variable_only)
+            + [&self.fonts.source, &self.fonts.script, &self.fonts.query].iter().filter(|v| !v.is_empty()).count();
+        let label = if active == 0 { "Filters".to_string() } else { format!("Filters · {active}") };
+        let button = widgets::button(ui, &label, Kind::Secondary, widgets::button_width(ui, &label, 90.0));
+        if active > 0 {
+            ui.painter().rect_stroke(button.rect, 0.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
         }
-    }
-
-    /// "Allow font downloads" and "Make installed fonts available to all programs".
-    fn font_choices(&mut self, ui: &mut Ui) {
-        let mut downloads = self.fonts.downloads_allowed();
-        if a11y::setting_toggle(ui, "Allow font downloads", &mut downloads, "Shared with ArtCraft and the other Craft apps.") {
-            match self.fonts.store().allow_downloads(downloads) {
-                Ok(()) => self.set_status(if downloads { "Font downloads allowed." } else { "Font downloads turned off." }),
-                Err(e) => self.set_status(format!("The choice was not saved: {e}")),
-            }
-            self.fonts.downloads = None;
-        }
-        let store = self.fonts.store();
-        if store.available_to_all_supported() {
-            let mut all = !self.fonts.craft_apps_only();
-            if a11y::setting_toggle(
-                ui,
-                "Make fonts I install available to all programs",
-                &mut all,
-                "Copies each font you install into your own font folder. Off: only the Craft apps can use them.",
-            ) {
-                match store.set_craft_apps_only(!all) {
-                    Ok(()) => self.set_status(if all { "New fonts go to every program." } else { "New fonts are for the Craft apps only." }),
-                    Err(e) => self.set_status(format!("The choice was not saved: {e}")),
-                }
-                self.fonts.craft_only = None;
-            }
-        } else if let Some(why) = store.available_to_all_unsupported() {
-            a11y::secondary(ui, &why);
-        }
-    }
-
-    fn font_list(&mut self, ui: &mut Ui, shown: &[usize], favourites: &BTreeSet<String>) {
-        let limit = self.fonts.limit.min(shown.len());
-        let downloads = self.fonts.downloads_allowed();
-        ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label("Fonts"), |ui| {
-            for &i in &shown[..limit] {
-                let row = self.fonts.rows[i].clone();
-                ui.push_id(("font", &row.source_id, &row.family), |ui| {
-                    ui.scope_builder(UiBuilder::new().accessibility_role(Role::ListItem).accessibility_label(row.family.clone()), |ui| {
-                        self.font_card(ui, &row, favourites.contains(&row.family), downloads);
+        let frame = egui::Frame::new().fill(t.sunken).stroke(egui::Stroke::new(1.0, t.line_strong));
+        let favourites = self.settings.font_favourites.clone();
+        egui::Popup::menu(&button)
+            .align(egui::RectAlign::BOTTOM_END)
+            .gap(8.0)
+            .frame(frame)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(324.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                crate::a11y::region(ui, Role::Dialog, "Filters");
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 11)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Filters").size(14.0).strong().color(t.ink));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let r = ui.add(egui::Link::new(RichText::new("Reset").size(12.0).color(t.accent_ink)));
+                            crate::a11y::name(ui, &r, "Reset filters");
+                            if r.clicked() {
+                                self.fonts.clear_filters();
+                            }
+                        });
                     });
                 });
-                ui.add_space(6.0);
+                ui.separator();
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let caption = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).size(11.0).color(t.muted));
+                    let heading = caption(ui, "Search fonts");
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.fonts.query)
+                            .hint_text(RichText::new("Search fonts").size(12.0).color(t.muted))
+                            .desired_width(ui.available_width())
+                            .min_size(egui::vec2(0.0, theme::table_control_h(ui))),
+                    );
+                    let _ = field.labelled_by(heading.id);
+                    ui.add_space(10.0);
+                    let scripts: Vec<(String, String)> =
+                        self.fonts.index.as_ref().map(|i| i.scripts().iter().map(|s| (s.id.clone(), s.name.clone())).collect()).unwrap_or_default();
+                    combo(ui, "Script", "Any script", &mut self.fonts.script, scripts.into_iter());
+                    ui.add_space(10.0);
+                    let sources: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.source.clone()).collect();
+                    combo(ui, "Source", "All sources", &mut self.fonts.source, sources.iter().map(|s| (s.clone(), s.clone())));
+                    ui.add_space(10.0);
+                    ui.separator();
+                    let r = ui.checkbox(&mut self.fonts.variable_only, "Variable fonts only");
+                    crate::a11y::describe(ui, &r, "Continuous weight and optical axes");
+                    widgets::paint_focus(ui, &r, &t);
+                    ui.label(RichText::new("Continuous weight and optical axes").size(11.0).color(t.muted));
+                    ui.separator();
+                    caption(ui, "Sort by");
+                    let orders = [
+                        (Order::Catalog, widgets::Cell { label: "Catalog order", tip: "", count: None }),
+                        (Order::Name, widgets::Cell { label: "Name (A–Z)", tip: "", count: None }),
+                        (Order::Styles, widgets::Cell { label: "Styles", tip: "", count: None }),
+                    ];
+                    widgets::cells(ui, &mut self.fonts.order, &orders, 29.0);
+                });
+                ui.separator();
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 9)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let n = self.fonts.shown(&favourites).len();
+                        ui.label(RichText::new(if n == 1 { "1 matching font".to_string() } else { format!("{n} matching fonts") }).size(11.0).color(t.muted));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::sized_button(ui, "Done", "Done", Kind::Consent, egui::vec2(67.0, 28.0)).clicked() {
+                                ui.close();
+                            }
+                        });
+                    });
+                });
+            });
+    }
+
+    /// "Preview" with the sample text field, then the size slider (12 to 120 pt).
+    fn preview_bar(&mut self, ui: &mut Ui) {
+        let t = theme::Tokens::get(ui.ctx());
+        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                let label = ui.label(RichText::new("Preview").size(11.0).color(t.muted));
+                ui.separator();
+                let size_w = (ui.available_width() * 0.45).clamp(180.0, 244.0);
+                let text_w = (ui.available_width() - size_w - 2.0 * ui.spacing().item_spacing.x - 1.0).max(44.0);
+                let r = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.fonts.sample)
+                            .frame(egui::Frame::NONE)
+                            .min_size(egui::vec2(0.0, 34.0))
+                            .align(egui::Align2::LEFT_CENTER)
+                            .desired_width(text_w)
+                            .hint_text(RichText::new(SPECIMEN_TEXT).color(t.muted)),
+                    )
+                    .labelled_by(label.id);
+                widgets::paint_focus(ui, &r, &t);
+                widgets::rule(ui, 34.0);
+                ui.add_space(4.0);
+                let size_label = ui.label(RichText::new("Size").size(11.0).color(t.muted));
+                let rail = (ui.available_width() - 40.0 - ui.spacing().item_spacing.x).max(60.0);
+                let slider = ui
+                    .scope(|ui| {
+                        ui.spacing_mut().slider_width = rail;
+                        ui.spacing_mut().interact_size.y = 18.0;
+                        ui.add(egui::Slider::new(&mut self.fonts.size, 12..=120).step_by(1.0).show_value(false).trailing_fill(true))
+                            .labelled_by(size_label.id)
+                    })
+                    .inner;
+                widgets::paint_focus(ui, &slider, &t);
+                ui.add_sized([40.0, 18.0], egui::Label::new(RichText::new(format!("{} pt", self.fonts.size)).monospace().size(11.0).color(t.muted)));
+            });
+        });
+    }
+
+    fn sample_text(&self) -> String {
+        if self.fonts.sample.trim().is_empty() { SPECIMEN_TEXT.to_string() } else { self.fonts.sample.clone() }
+    }
+
+    /// Cards, two or more across: the sample in the font's own typeface, a star, then the name,
+    /// "category · styles · source" and Install (or Installed and Remove).
+    fn font_cards(&mut self, ui: &mut Ui, shown: &[usize], favourites: &BTreeSet<String>) {
+        let t = theme::Tokens::get(ui.ctx());
+        let viewport = ui.ctx().content_rect().width();
+        let gap = if viewport < 768.0 { 16.0 } else { 20.0 };
+        let size = f32::from(self.fonts.size);
+        let min_w = 340.0 * (size / 28.0).max(1.0);
+        let width = ui.available_width();
+        let cols = (((width + gap) / (min_w + gap)).floor() as usize).clamp(1, 6);
+        let card_w = (width - (cols - 1) as f32 * gap) / cols as f32;
+        let line = (size * 1.3).round();
+        let foot = 64.0;
+        let height = (line + 36.0 + foot).max(156.0);
+        let sample = self.sample_text();
+        let ctx = ui.ctx().clone();
+        ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label("Fonts"), |ui| {
+            for chunk in shown.chunks(cols) {
+                let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                for (column, &i) in chunk.iter().enumerate() {
+                    let row = self.fonts.rows[i].clone();
+                    let rect = egui::Rect::from_min_size(area.min + egui::vec2((card_w + gap) * column as f32, 0.0), egui::vec2(card_w, height));
+                    let hover = ui.ctx().animate_bool_with_time(ui.scope_id().with(("font-card", &row.family)), ui.rect_contains_pointer(rect), ui.style().animation_time);
+                    ui.painter().rect(rect, 0.0, t.surface, egui::Stroke::new(1.0, t.line.lerp_to_gamma(t.card_hover_border, hover)), egui::StrokeKind::Inside);
+                    let mut card = ui.new_child(
+                        UiBuilder::new()
+                            .id_salt(("font", &row.source_id, &row.family))
+                            .max_rect(rect)
+                            .accessibility_role(Role::ListItem)
+                            .accessibility_label(row.family.clone()),
+                    );
+                    let rule = rect.bottom() - foot;
+                    // The sample, drawn in the font: hidden from screen readers, which hear the name.
+                    let family = self.fonts.typeface(&ctx, &row);
+                    let preview = egui::Rect::from_min_max(rect.min + egui::vec2(18.0, 0.0), egui::pos2(rect.right() - 54.0, rule));
+                    let mut job = egui::text::LayoutJob::simple_singleline(sample.clone(), egui::FontId::new(size, family), t.ink);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(preview.width());
+                    let galley = card.painter().layout_job(job);
+                    card.painter().with_clip_rect(preview).galley(egui::pos2(preview.left(), preview.center().y - galley.size().y / 2.0), galley, t.ink);
+                    let star = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
+                    self.font_star(&mut card, star, &row, favourites.contains(&row.family));
+                    card.painter().hline((rect.left() + 20.0)..=(rect.right() - 20.0), rule + 1.0, t.hairline());
+                    let meta = egui::Rect::from_min_max(egui::pos2(rect.left() + 18.0, rule + 12.0), rect.right_bottom() - egui::vec2(116.0, 10.0));
+                    card.scope_builder(UiBuilder::new().max_rect(meta), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let name = ui.add(egui::Label::new(RichText::new(&row.family).strong()).truncate());
+                        let family_name = row.family.clone();
+                        ui.ctx().accesskit_node_builder(name.id, |node| {
+                            node.set_role(Role::Heading);
+                            node.set_level(3);
+                            node.set_label(family_name);
+                        });
+                        let info = font_details(&row);
+                        ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(&info);
+                    });
+                    let action = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(110.0, 46.0), egui::vec2(92.0, 32.0));
+                    card.scope_builder(UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                        self.font_status(ui, &row, action.size());
+                    });
+                }
+                ui.add_space(16.0);
             }
         });
-        let left = shown.len() - limit;
-        if left > 0 {
-            let more = PAGE.min(left);
-            let label = format!("Show {more} more ({left} not shown)");
-            if a11y::button(ui, &label, "Adds more fonts to the end of the list.").clicked() {
-                self.fonts.limit += PAGE;
-                self.set_status(format!("{} fonts shown.", (limit + more)));
+    }
+
+    /// The list: a table with Font, Preview, Styles & source and Status.
+    fn font_rows(&mut self, ui: &mut Ui, shown: &[usize], favourites: &BTreeSet<String>) {
+        let t = theme::Tokens::get(ui.ctx());
+        let size = f32::from(self.fonts.size);
+        let row_h = ((size * 1.3).round() + 2.0 * 14.0).max(64.0);
+        let sample = self.sample_text();
+        let ctx = ui.ctx().clone();
+        egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0, t.table_outline)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.scope_builder(UiBuilder::new().accessibility_role(Role::Table).accessibility_label(format!("Fonts, {} rows", shown.len())), |ui| {
+                let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 33.0), egui::Sense::hover());
+                ui.painter().rect_filled(head, 0.0, t.table_header);
+                ui.painter().rect_filled(head.with_min_y(head.bottom() - 1.0), 0.0, t.table_outline);
+                let w = head.width();
+                let status = (head.right() - 24.0 - 120.0)..=(head.right() - 24.0);
+                let star = (status.start() - 8.0 - 42.0)..=(status.start() - 8.0);
+                let styles_on = w >= 760.0;
+                let styles = (star.start() - 16.0 - 150.0)..=(star.start() - 16.0);
+                let name = (head.left() + 24.0)..=(head.left() + 24.0 + (220.0f32).min(w * 0.3));
+                let preview_end = if styles_on { *styles.start() - 16.0 } else { *star.start() - 16.0 };
+                let preview = (*name.end() + 20.0)..=preview_end;
+                let heading = |ui: &mut Ui, range: std::ops::RangeInclusive<f32>, label: &str, centre: bool| {
+                    let rect = egui::Rect::from_x_y_ranges(range, head.y_range());
+                    let mut c = ui.new_child(UiBuilder::new().max_rect(rect).layout(if centre { egui::Layout::centered_and_justified(egui::Direction::LeftToRight) } else { egui::Layout::left_to_right(egui::Align::Center) }).accessibility_role(Role::ColumnHeader));
+                    widgets::hud(&mut c, label, t.muted);
+                };
+                heading(ui, name.clone(), "Font", false);
+                heading(ui, preview.clone(), "Preview", false);
+                if styles_on {
+                    heading(ui, styles.clone(), "Styles & source", false);
+                }
+                heading(ui, status.clone(), "Status", true);
+                for (n, &i) in shown.iter().enumerate() {
+                    let row = self.fonts.rows[i].clone();
+                    let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::hover());
+                    if ui.rect_contains_pointer(area) {
+                        ui.painter().rect_filled(area, 0.0, t.table_row_hover);
+                    }
+                    if n + 1 < shown.len() {
+                        ui.painter().rect_filled(area.with_min_y(area.bottom() - 1.0), 0.0, t.table_divider);
+                    }
+                    let mut r = ui.new_child(
+                        UiBuilder::new().id_salt(("font-row", &row.source_id, &row.family)).max_rect(area).accessibility_role(Role::Row).accessibility_label(row.family.clone()),
+                    );
+                    let centred = |range: std::ops::RangeInclusive<f32>, h: f32| egui::Rect::from_x_y_ranges(range, (area.center().y - h / 2.0)..=(area.center().y + h / 2.0));
+                    r.scope_builder(UiBuilder::new().max_rect(centred(name.clone(), 40.0)).accessibility_role(Role::Cell), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(egui::Label::new(RichText::new(&row.family).size(14.0).family(theme::semibold()).color(t.ink)).truncate());
+                        let mut kind = Vec::new();
+                        if !row.category.is_empty() {
+                            kind.push(sentence_case(&row.category));
+                        }
+                        if row.variable {
+                            kind.push("Variable".to_string());
+                        }
+                        if !kind.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(kind.join(" · ")).size(11.5).color(t.muted)).truncate());
+                        }
+                    });
+                    let family = self.fonts.typeface(&ctx, &row);
+                    let prect = egui::Rect::from_x_y_ranges(preview.clone(), area.y_range());
+                    let mut job = egui::text::LayoutJob::simple_singleline(sample.clone(), egui::FontId::new(size, family), t.ink);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(prect.width());
+                    let galley = r.painter().layout_job(job);
+                    r.painter().with_clip_rect(prect).galley(egui::pos2(prect.left(), prect.center().y - galley.size().y / 2.0), galley, t.ink);
+                    if styles_on {
+                        r.scope_builder(UiBuilder::new().max_rect(centred(styles.clone(), 34.0)).accessibility_role(Role::Cell), |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let count = if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) };
+                            ui.add(egui::Label::new(RichText::new(count).size(12.5).color(t.muted)).truncate());
+                            ui.add(egui::Label::new(RichText::new(&row.source).size(11.5).color(t.muted)).truncate());
+                        });
+                    }
+                    self.font_star(&mut r, centred(star.clone(), 34.0), &row, favourites.contains(&row.family));
+                    let srect = centred(status.clone(), 32.0);
+                    r.scope_builder(UiBuilder::new().max_rect(srect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)).accessibility_role(Role::Cell), |ui| {
+                        self.font_status(ui, &row, srect.size());
+                    });
+                }
+            });
+        });
+    }
+
+    /// The star: Favorite on and off, read as a toggle named for the font.
+    fn font_star(&mut self, ui: &mut Ui, rect: egui::Rect, row: &Row, favourite: bool) {
+        let t = theme::Tokens::get(ui.ctx());
+        let resp = ui.interact(rect, ui.scope_id().with(("star", &row.family)), egui::Sense::click());
+        let (fill, border) = if resp.hovered() { (t.hover, t.hover_border) } else { (t.table_action, t.table_action_border) };
+        ui.painter().rect(rect, 0.0, fill, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        let icon = if favourite { "star-filled" } else { "star" };
+        if let Some(image) = crate::icons::glyph(icon) {
+            egui::Image::new(image).tint(if favourite { t.accent_ink } else { t.muted }).paint_at(ui, egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0)));
+        }
+        widgets::paint_focus(ui, &resp, &t);
+        let name = format!("Favorite {}", row.family);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, favourite, &name));
+        ui.ctx().accesskit_node_builder(resp.id, |node| {
+            node.set_toggled(if favourite { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+        });
+        self.take_focus(&FocusTarget::Named(format!("fontfav:{}", row.family)), &resp);
+        if resp.on_hover_text(if favourite { "Remove from Favorites" } else { "Add to Favorites" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if favourite {
+                self.settings.font_favourites.remove(&row.family);
+                self.set_status(format!("{} removed from Favorites.", row.family));
+            } else {
+                self.settings.font_favourites.insert(row.family.clone());
+                self.set_status(format!("{} added to Favorites.", row.family));
             }
+            self.save_settings();
         }
     }
 
-    fn font_card(&mut self, ui: &mut Ui, row: &Row, favourite: bool, downloads: bool) {
-        let p = theme::palette(ui.ctx().theme());
-        egui::Frame::new()
-            .fill(p.card)
-            .stroke(egui::Stroke::new(1.0, p.button_border))
-            .corner_radius(egui::CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                a11y::heading(ui, &row.family, 3);
-                // The family drawn in itself, for those who can see it; the details below say
-                // everything it shows, so the screen reader skips it.
-                if row.installed
-                    && let Some(family) = self.fonts.specimen(ui.ctx(), &row.family)
-                {
-                    let r = ui.add(egui::Label::new(RichText::new(SPECIMEN_TEXT).family(family).size(22.0)).truncate());
-                    ui.ctx().accesskit_node_builder(r.id, |node| node.set_hidden());
-                }
-                let mut details = Vec::new();
-                if !row.category.is_empty() {
-                    details.push(sentence_case(&row.category));
-                }
-                details.push(if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) });
-                if row.variable {
-                    details.push("Variable".into());
-                }
-                details.push(row.source.clone());
-                if !row.designer.is_empty() {
-                    details.push(format!("By {}", row.designer));
-                }
-                if !row.license.is_empty() {
-                    details.push(license_name(&row.license).to_string());
-                }
-                if row.bytes > 0 {
-                    details.push(human_size(row.bytes));
-                }
-                a11y::secondary(ui, &details.join(" · "));
-                let busy = self.fonts.job.as_ref().map(|(f, w, _)| (f == &row.family).then_some(*w)).unwrap_or(None);
-                let state = match busy {
-                    Some(Work::Install) => "Installing…",
-                    Some(Work::Remove) => "Removing…",
-                    None if row.in_store => "Installed from the font store.",
-                    None if row.installed => "Installed on this computer.",
-                    None => "Not installed.",
-                };
-                a11y::text(ui, state);
-                ui.horizontal_wrapped(|ui| {
-                    let target = FocusTarget::Named(format!("font:{}", row.family));
-                    let other_job = self.fonts.job.is_some();
-                    if busy.is_none() && !row.installed && !row.source_id.is_empty() {
-                        let enabled = downloads && !other_job && self.fonts.index.is_some();
-                        let r = ui
-                            .add_enabled_ui(enabled, |ui| {
-                                a11y::primary_button(ui, "Install", if downloads { "Downloads the font, checks it and installs it." } else { "Font downloads are turned off." })
-                            })
-                            .inner;
-                        a11y::name(ui, &r, &format!("Install {}", row.family));
-                        self.take_focus(&target, &r);
-                        if r.clicked() {
-                            self.fonts.start(row, Work::Install, ui.ctx());
-                            self.focus = Some(FocusTarget::Named(format!("fontfav:{}", row.family)));
-                            self.set_status(format!("Installing {}.", row.family));
-                        }
-                    }
-                    if busy.is_none() && row.in_store {
-                        let r = ui
-                            .add_enabled_ui(!other_job, |ui| a11y::button(ui, "Remove", "Removes the font from the font store and your font folder."))
-                            .inner;
-                        a11y::name(ui, &r, &format!("Remove {}", row.family));
-                        self.take_focus(&target, &r);
-                        if r.clicked() {
-                            self.fonts.start(row, Work::Remove, ui.ctx());
-                            self.focus = Some(FocusTarget::Named(format!("fontfav:{}", row.family)));
-                            self.set_status(format!("Removing {}.", row.family));
-                        }
-                    }
-                    let r = a11y::toggle_button(ui, "Favourite", favourite, "Keeps the font in Favourites.");
-                    a11y::name(ui, &r, &format!("Favourite {}", row.family));
-                    self.take_focus(&FocusTarget::Named(format!("fontfav:{}", row.family)), &r);
-                    // A family with no Install or Remove button takes the focus here.
-                    if busy.is_none() && (row.source_id.is_empty() && !row.in_store) {
-                        self.take_focus(&target, &r);
-                    }
-                    if r.clicked() {
-                        if favourite {
-                            self.settings.font_favourites.remove(&row.family);
-                            self.set_status(format!("{} removed from Favourites.", row.family));
-                        } else {
-                            self.settings.font_favourites.insert(row.family.clone());
-                            self.set_status(format!("{} added to Favourites.", row.family));
-                        }
-                        self.save_settings();
-                    }
+    /// Install; a spinner while it works; "Installed" (and Remove, for a font from the store).
+    fn font_status(&mut self, ui: &mut Ui, row: &Row, size: egui::Vec2) {
+        let t = theme::Tokens::get(ui.ctx());
+        let busy = self.fonts.job.as_ref().map(|(f, w, _)| (f == &row.family).then_some(*w)).unwrap_or(None);
+        let target = FocusTarget::Named(format!("font:{}", row.family));
+        let other_job = self.fonts.job.is_some();
+        if let Some(work) = busy {
+            ui.spinner();
+            let r = ui.label(RichText::new(if work == Work::Install { "Installing…" } else { "Removing…" }).small().color(t.muted));
+            let _ = r;
+            return;
+        }
+        if row.in_store {
+            let r = ui
+                .add_enabled_ui(!other_job, |ui| widgets::labelled_button(ui, "Remove", &format!("Remove {}", row.family), Kind::Secondary, size.x))
+                .inner
+                .on_hover_text("Removes the font from the font store and your font folder.");
+            self.take_focus(&target, &r);
+            if r.clicked() {
+                self.fonts.start(row, Work::Remove, ui.ctx());
+                self.focus = Some(FocusTarget::Named(format!("fontfav:{}", row.family)));
+                self.set_status(format!("Removing {}.", row.family));
+            }
+            return;
+        }
+        if row.installed || row.source_id.is_empty() {
+            ui.label(RichText::new("Installed").small().color(t.muted));
+            return;
+        }
+        let downloads = self.fonts.downloads_allowed();
+        let enabled = downloads && !other_job && self.fonts.index.is_some();
+        let r = ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, "Install", &format!("Install {}", row.family), Kind::Primary, size)).inner;
+        self.take_focus(&target, &r);
+        if r.clicked() {
+            self.fonts.start(row, Work::Install, ui.ctx());
+            self.focus = Some(FocusTarget::Named(format!("fontfav:{}", row.family)));
+            self.set_status(format!("Installing {}.", row.family));
+        }
+    }
+
+    /// Settings, Fonts: "Allow font downloads" and "Make fonts I install available to all programs".
+    /// Settings › Fonts, as ArtCraft Launcher's: one card of switches for the font store every
+    /// Craft app shares.
+    pub(crate) fn fonts_settings(&mut self, ui: &mut Ui) {
+        use crate::settings_parts::{note, rows_card, switch_row};
+        let store = self.fonts.store();
+        let mut downloads = self.fonts.downloads_allowed();
+        let mut previews = store.previews_enabled();
+        let all_supported = store.available_to_all_supported();
+        let mut only = self.fonts.craft_apps_only();
+        let mut changed = None;
+        rows_card(ui, |ui| {
+            let help = "Fonts download from their sources only when you install one. Every Craft app shares this setting.";
+            if switch_row(ui, &mut downloads, "Allow font downloads", help, false).changed() {
+                changed = Some(match store.allow_downloads(downloads) {
+                    Ok(()) => if downloads { "Font downloads allowed.".to_string() } else { "Font downloads turned off.".to_string() },
+                    Err(e) => format!("The choice was not saved: {e}"),
                 });
-            });
+            }
+            let help = "Fonts you haven't installed show a preview from the font server.";
+            if switch_row(ui, &mut previews, "Show font previews", help, !all_supported).changed() {
+                changed = Some(match store.set_previews_enabled(previews) {
+                    Ok(()) => if previews { "Font previews on.".to_string() } else { "Font previews off.".to_string() },
+                    Err(e) => format!("The choice was not saved: {e}"),
+                });
+            }
+            if all_supported {
+                let help = "Off: installing also copies fonts to your own fonts folder, for every program. Fonts already installed keep their own setting.";
+                if switch_row(ui, &mut only, "Keep fonts in Craft apps only", help, true).changed() {
+                    changed = Some(match store.set_craft_apps_only(only) {
+                        Ok(()) => if only { "New fonts are for the Craft apps only.".to_string() } else { "New fonts go to every program.".to_string() },
+                        Err(e) => format!("The choice was not saved: {e}"),
+                    });
+                }
+            }
+        });
+        if !all_supported && let Some(why) = store.available_to_all_unsupported() {
+            ui.add_space(6.0);
+            note(ui, &why);
+        }
+        if let Some(text) = changed {
+            self.fonts.downloads = None;
+            self.fonts.craft_only = None;
+            self.set_status(text);
+        }
+    }
+
+    /// The card beside Settings › Fonts: how many families the shared store holds, its folder,
+    /// and a button that opens it.
+    pub(crate) fn shared_fonts_card(&mut self, ui: &mut Ui) {
+        use crate::settings_parts::{context_card, fact, folder, note};
+        let store = self.fonts.store();
+        let families = store.store_families();
+        let bytes: u64 = families.iter().flat_map(|(_, files)| files.iter()).map(|p| blindcraft_native::system::folder_size(p)).sum();
+        let dir = craft_font_store::FontStore::for_user(self.fonts.catalog.env()).map(|s| s.dir().to_path_buf());
+        let mut open = false;
+        context_card(ui, "Shared fonts", |ui| {
+            let count = if families.len() == 1 { "1 family".to_string() } else { format!("{} families", families.len()) };
+            fact(ui, "Installed", &format!("{count} · {}", human_size(bytes)));
+            ui.separator();
+            let Some(dir) = &dir else {
+                note(ui, "This computer has no shared font folder.");
+                return;
+            };
+            folder(ui, "Shared folder", &dir.display().to_string());
+            ui.add_space(4.0);
+            note(ui, "Every Craft app reads its fonts from this folder.");
+            ui.add_space(10.0);
+            let w = ui.available_width();
+            open = widgets::labelled_button(ui, "Open fonts folder", "Open the shared fonts folder", widgets::Kind::Secondary, w).clicked();
+        });
+        if open && let Some(dir) = dir {
+            let _ = std::fs::create_dir_all(&dir);
+            self.open_target(&dir.to_string_lossy());
+        }
     }
 }
 
-/// A labelled drop-down of `(value, label)` choices with an "all" choice (the empty value).
+/// "sans serif · 4 styles · Variable · Google Fonts · By Erik Kennedy · SIL Open Font License · 1.2 MB"
+fn font_details(row: &Row) -> String {
+    let mut details = Vec::new();
+    if !row.category.is_empty() {
+        details.push(row.category.clone());
+    }
+    details.push(if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) });
+    if row.variable {
+        details.push("Variable".into());
+    }
+    details.push(row.source.clone());
+    if !row.designer.is_empty() {
+        details.push(format!("By {}", row.designer));
+    }
+    if !row.license.is_empty() {
+        details.push(license_name(&row.license).to_string());
+    }
+    if row.bytes > 0 {
+        details.push(human_size(row.bytes));
+    }
+    details.join(" · ")
+}
+
+/// A labelled drop-down of `(value, label)` choices with an "any" choice (the empty value).
 fn combo(ui: &mut Ui, label: &str, all: &str, value: &mut String, options: impl Iterator<Item = (String, String)>) {
+    let t = theme::Tokens::get(ui.ctx());
     let options: Vec<(String, String)> = options.collect();
     let shown = options.iter().find(|(v, _)| v == value).map_or(all.to_string(), |(_, l)| l.clone());
-    ui.label(label);
+    let heading = ui.label(RichText::new(label).size(11.0).color(t.muted));
     let response = egui::ComboBox::from_id_salt(("font-filter", label))
-        .selected_text(shown)
-        .height(320.0)
+        .selected_text(RichText::new(shown).size(12.0))
+        .width(ui.available_width())
+        .height(260.0)
         .show_ui(ui, |ui| {
             let r = ui.selectable_value(value, String::new(), all);
             a11y::focus_ring(ui, &r);
@@ -783,8 +1145,8 @@ fn combo(ui: &mut Ui, label: &str, all: &str, value: &mut String, options: impl 
                 a11y::focus_ring(ui, &r);
             }
         })
-        .response;
-    a11y::name(ui, &response, label);
+        .response
+        .labelled_by(heading.id);
     a11y::focus_ring(ui, &response);
 }
 

@@ -105,6 +105,55 @@ pub enum Density {
     Comfortable,
 }
 
+impl Density {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Comfortable => "Comfortable",
+        }
+    }
+}
+
+/// How the BLINDCRAFT logo is drawn in the header: ArtCraft Launcher's six logo styles, with our
+/// "B" where ArtCraft has its "A".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LogoStyle {
+    /// The wordmark in one ink.
+    Wordmark,
+    /// The whole wordmark in the accent.
+    AccentWordmark,
+    /// The "B" alone, in ink.
+    Mark,
+    /// The "B" alone, in the accent.
+    AccentMark,
+    /// The "B" cut out of an accent tile.
+    Tile,
+    /// The wordmark with the "B" in the accent. The default, and what an unknown style reads as.
+    #[default]
+    #[serde(other)]
+    AccentB,
+}
+
+impl LogoStyle {
+    pub const ALL: [Self; 6] = [Self::AccentB, Self::Wordmark, Self::AccentWordmark, Self::Mark, Self::AccentMark, Self::Tile];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AccentB => "Wordmark, accent B",
+            Self::Wordmark => "Wordmark",
+            Self::AccentWordmark => "Accent wordmark",
+            Self::Mark => "B mark",
+            Self::AccentMark => "Accent B mark",
+            Self::Tile => "B mark on accent",
+        }
+    }
+
+    /// Whether the style draws the whole word, not the "B" alone.
+    pub fn has_letters(self) -> bool {
+        matches!(self, Self::AccentB | Self::Wordmark | Self::AccentWordmark)
+    }
+}
+
 /// How often the launcher checks GitHub on its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckEvery {
@@ -186,10 +235,24 @@ pub struct Settings {
     /// Text and control size, 1.0 = normal.
     pub zoom: f32,
     pub show_icons: bool,
+    /// The header's logo.
+    pub logo: LogoStyle,
+    /// The card size (Small, Medium or Large) the cards go back to from the table, and the size
+    /// Settings › Appearance › Icon size shows while the table is on.
+    pub card_size: View,
+    /// Put an app's custom icon on the shortcut the launcher made for it too.
+    pub update_app_shortcuts: bool,
 
     // ---- storage and network ----
     /// Where new installs go (Linux tar.gz/AppImage, Windows zip); `None` for the default.
     pub install_folder: Option<String>,
+    /// Windows and macOS: install new apps for everyone on this computer (an administrator
+    /// password is asked for) rather than for this user only.
+    #[serde(default)]
+    pub install_for_everyone: bool,
+    /// The folder the downloads go inside (Settings › Storage › Installer cache); `None` for the
+    /// launcher's own folder.
+    pub download_folder: Option<String>,
     /// An HTTP(S) proxy for every request; `None` for the system's.
     pub proxy: Option<String>,
 
@@ -228,7 +291,12 @@ impl Default for Settings {
             density: Density::Comfortable,
             zoom: 1.0,
             show_icons: true,
+            logo: LogoStyle::default(),
+            card_size: View::Medium,
+            update_app_shortcuts: false,
             install_folder: None,
+            install_for_everyone: false,
+            download_folder: None,
             proxy: None,
             read_announcements: BTreeSet::new(),
             dismissed_announcements: BTreeSet::new(),
@@ -309,6 +377,28 @@ impl Settings {
         }
     }
 
+    /// The card size: the view, or while the table is on, the size the cards go back to.
+    pub fn icon_size(&self) -> View {
+        match self.view {
+            View::Table => match self.card_size {
+                View::Table => View::Medium,
+                size => size,
+            },
+            size => size,
+        }
+    }
+
+    /// Sets the card size. The table stays on if it is; the cards use the size when they're back.
+    pub fn set_icon_size(&mut self, size: View) {
+        if size == View::Table {
+            return;
+        }
+        self.card_size = size;
+        if self.view != View::Table {
+            self.view = size;
+        }
+    }
+
     pub fn channel_of(&self, id: &str) -> Channel {
         self.app_channels.get(id).copied().unwrap_or(self.channel)
     }
@@ -342,6 +432,25 @@ mod tests {
         let shown = vec!["x".to_string(), "y".to_string(), "z".to_string()];
         s.move_custom(&shown, "z", -1);
         assert_eq!(s.custom_order, ["x", "z", "y"]);
+    }
+
+    #[test]
+    fn icon_size_follows_the_cards_and_survives_the_table() {
+        let mut s = Settings { view: View::Large, card_size: View::Large, ..Settings::default() };
+        s.view = View::Table;
+        assert_eq!(s.icon_size(), View::Large);
+        s.set_icon_size(View::Small);
+        assert_eq!(s.view, View::Table, "the table stays on");
+        assert_eq!(s.icon_size(), View::Small);
+        s.view = View::Medium;
+        s.set_icon_size(View::Large);
+        assert_eq!((s.view, s.card_size), (View::Large, View::Large));
+    }
+
+    #[test]
+    fn an_unknown_logo_style_reads_as_the_default() {
+        let s: Settings = serde_json::from_str(r#"{"logo":"Sparkles"}"#).unwrap();
+        assert_eq!(s.logo, LogoStyle::AccentB);
     }
 
     #[test]

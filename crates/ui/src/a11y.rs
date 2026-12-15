@@ -8,13 +8,14 @@ use crate::theme;
 
 /// A heading the screen reader reports as one (`level` 1 for the window title, 2 for each app).
 pub fn heading(ui: &mut Ui, text: &str, level: usize) -> Response {
-    let size = match level {
-        0 | 1 => 26.0,
-        2 => 21.0,
-        3 => 18.0,
-        _ => 16.0,
+    let (size, family) = match level {
+        0 | 1 => (24.0, theme::bold()),
+        2 => (theme::DIALOG_TITLE, theme::bold()),
+        3 => (16.0, theme::semibold()),
+        _ => (14.0, theme::semibold()),
     };
-    let response = ui.label(RichText::new(text).size(size).strong());
+    let ink = theme::Tokens::get(ui.ctx()).ink_strong;
+    let response = ui.add(egui::Label::new(RichText::new(text).size(size).family(family).color(ink)).wrap());
     let label = text.to_string();
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_role(Role::Heading);
@@ -79,27 +80,21 @@ pub fn focus_ring(ui: &Ui, response: &Response) {
         response.scroll_to_me(None);
     }
     if response.has_focus() {
-        let colour = theme::palette(ui.ctx().theme()).focus;
-        ui.painter().rect_stroke(
-            response.rect.expand(theme::FOCUS_WIDTH + 1.0),
-            egui::CornerRadius::same(6),
-            egui::Stroke::new(theme::FOCUS_WIDTH, colour),
-            egui::StrokeKind::Outside,
-        );
+        crate::widgets::paint_focus_ring(ui, response.rect, &theme::Tokens::get(ui.ctx()));
     }
 }
 
-/// A button with a focus ring and an optional description.
+/// A square button in the launcher's style, with an optional description.
 pub fn button(ui: &mut Ui, text: &str, description: &str) -> Response {
-    let response = ui.add(egui::Button::new(text).min_size(egui::vec2(theme::TARGET, theme::TARGET)));
+    let response = crate::widgets::button(ui, text, crate::widgets::Kind::Secondary, 0.0);
     describe(ui, &response, description);
-    focus_ring(ui, &response);
     response
 }
 
 /// A link to a web page or folder, with a focus ring. Its text says where it goes.
 pub fn link(ui: &mut Ui, text: &str) -> Response {
-    let response = ui.add(egui::Link::new(RichText::new(text).underline()));
+    let ink = theme::Tokens::get(ui.ctx()).accent_ink;
+    let response = ui.add(egui::Link::new(RichText::new(text).underline().color(ink)));
     focus_ring(ui, &response);
     response
 }
@@ -142,8 +137,20 @@ pub fn name(ui: &Ui, response: &Response, name: &str) {
 
 /// A tab in a tab list: a button the screen reader reports as a tab, selected or not.
 pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let text = if selected { RichText::new(label).strong().underline() } else { RichText::new(label) };
-    let response = ui.add(egui::Button::new(text).selected(selected).min_size(egui::vec2(theme::TARGET, theme::TARGET)));
+    let t = theme::Tokens::get(ui.ctx());
+    let galley = crate::widgets::button_label(ui, label);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 24.0, theme::control_h(ui)), egui::Sense::click());
+    let (fill, ink) = match (selected, response.hovered()) {
+        (true, _) => (t.segment_selected, t.ink_strong),
+        (false, true) => (t.hover, t.ink_strong),
+        (false, false) => (t.sunken, t.muted),
+    };
+    ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+    if selected {
+        ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(egui::vec2(1.0, 0.0)), 0.0, t.accent);
+    }
+    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let label = label.to_string();
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_role(Role::Tab);
@@ -156,7 +163,11 @@ pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
 
 /// A button that stays pressed while `on` (Pin, Hidden apps): reported as a toggle button.
 pub fn toggle_button(ui: &mut Ui, label: &str, on: bool, description: &str) -> Response {
-    let response = ui.add(egui::Button::new(label).selected(on).min_size(egui::vec2(theme::TARGET, theme::TARGET)));
+    let kind = if on { crate::widgets::Kind::TableUpdate } else { crate::widgets::Kind::Secondary };
+    let response = crate::widgets::button(ui, label, kind, 0.0);
+    if on {
+        ui.painter().rect_stroke(response.rect, 0.0, egui::Stroke::new(1.0, theme::Tokens::get(ui.ctx()).accent), egui::StrokeKind::Inside);
+    }
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
     });
@@ -167,23 +178,14 @@ pub fn toggle_button(ui: &mut Ui, label: &str, on: bool, description: &str) -> R
 
 /// The main action of an app (Install, Update, Open): drawn stronger than the others.
 pub fn primary_button(ui: &mut Ui, text: &str, description: &str) -> Response {
-    let p = theme::palette(ui.ctx().theme());
-    let response = ui.add(
-        egui::Button::new(RichText::new(text).strong().color(p.on_primary))
-            .fill(p.primary)
-            .min_size(egui::vec2(theme::TARGET, theme::TARGET)),
-    );
+    let response = crate::widgets::button(ui, text, crate::widgets::Kind::Consent, 0.0);
     describe(ui, &response, description);
-    focus_ring(ui, &response);
     response
 }
 
 /// An item in a menu.
 pub fn menu_item(ui: &mut Ui, label: &str) -> Response {
-    let response = ui.add(egui::Button::new(label).frame(false).min_size(egui::vec2(ui.available_width(), theme::TARGET)));
-    ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(Role::MenuItem));
-    focus_ring(ui, &response);
-    response
+    crate::widgets::menu_item(ui, label, false)
 }
 
 /// Gives the container a `Ui` draws into a role and name (a menu, a dialog section).

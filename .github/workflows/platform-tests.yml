@@ -1,0 +1,196 @@
+# Installs, checks, measures, moves and removes a stand-in app through the launcher's own install
+# code (crates/native/examples/platform_check.rs) on the systems a developer's machine usually
+# isn't: Ubuntu (.deb and tar.gz), Fedora (.rpm), Windows (zip for you and for everyone), macOS
+# (zip for you, disk image for everyone), and inside the launcher's own Flatpak (sandbox-only
+# mode, and installing a Flatpak bundle).
+#
+# The stand-in packages are made here from a system program (true, whoami.exe), so nothing is
+# downloaded from anyone else. Runs on a push to a test/ branch, or by hand.
+name: Platform tests
+
+on:
+  push:
+    branches: ['test/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: Make the stand-in packages
+        run: |
+          mkdir -p deb/DEBIAN deb/usr/bin
+          cp /usr/bin/true deb/usr/bin/bc-test-app
+          printf 'Package: bc-test-app\nVersion: 1.0.0\nArchitecture: amd64\nMaintainer: The Blind Craft Team <noreply@github.com>\nDescription: Stand-in app for the launcher tests\n' > deb/DEBIAN/control
+          dpkg-deb --build --root-owner-group deb bc-test-app_1.0.0_amd64.deb
+          mkdir -p tgz/bc-test-app-1.0.0
+          cp /usr/bin/true tgz/bc-test-app-1.0.0/bc-test-app
+          tar -C tgz -czf bc-test-app-1.0.0-linux-x86_64.tar.gz bc-test-app-1.0.0
+      - name: .deb through the system's package tool (as root, so no password prompt)
+        run: sudo env BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/deb" target/debug/examples/platform_check "$PWD/bc-test-app_1.0.0_amd64.deb"
+      - name: tar.gz for this user, with Move
+        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/tgz" target/debug/examples/platform_check "$PWD/bc-test-app-1.0.0-linux-x86_64.tar.gz"
+      - name: The launcher's log
+        if: always()
+        run: sudo sh -c 'cat "$0"/*/logs/*.log' "$RUNNER_TEMP" || true
+
+  fedora:
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    timeout-minutes: 40
+    steps:
+      - name: Tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False rustup gcc rpm-build git
+          rustup-init -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: Make the stand-in .rpm
+        run: |
+          mkdir -p "$HOME/rpmbuild/SPECS"
+          cat > "$HOME/rpmbuild/SPECS/bc-test-app.spec" <<'EOF'
+          %global debug_package %{nil}
+          Name: bc-test-app
+          Version: 1.0.0
+          Release: 1
+          Summary: Stand-in app for the launcher tests
+          License: MIT
+          %description
+          Stand-in app for the launcher tests.
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          cp /usr/bin/true %{buildroot}/usr/bin/bc-test-app
+          %files
+          /usr/bin/bc-test-app
+          EOF
+          rpmbuild -bb "$HOME/rpmbuild/SPECS/bc-test-app.spec"
+          cp "$HOME"/rpmbuild/RPMS/*/bc-test-app-1.0.0-1*.rpm .
+          ls -l ./*.rpm
+      - name: .rpm through the system's package tool (as root, so no password prompt)
+        run: |
+          rpm="$(ls "$PWD"/bc-test-app-1.0.0-1*.rpm)"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/rpm" target/debug/examples/platform_check "$rpm"
+      - name: The launcher's log
+        if: always()
+        run: cat "$RUNNER_TEMP"/rpm/logs/*.log || true
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup update stable --no-self-update; rustup default stable
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: Make the stand-in zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force zip\bc-test-app-1.0.0 | Out-Null
+          Copy-Item "$env:SystemRoot\System32\whoami.exe" zip\bc-test-app-1.0.0\bc-test-app.exe
+          Compress-Archive -Path zip\bc-test-app-1.0.0 -DestinationPath bc-test-app-1.0.0-windows-x86_64.zip
+      - name: zip for this user, with Move
+        shell: pwsh
+        run: |
+          $env:BLINDCRAFT_LAUNCHER_DATA = "$env:RUNNER_TEMP\me"
+          target\debug\examples\platform_check.exe "$pwd\bc-test-app-1.0.0-windows-x86_64.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: zip for everyone (Program Files and the all-users Start menu)
+        shell: pwsh
+        run: |
+          $env:BLINDCRAFT_LAUNCHER_DATA = "$env:RUNNER_TEMP\everyone"
+          target\debug\examples\platform_check.exe "$pwd\bc-test-app-1.0.0-windows-x86_64.zip" --everyone
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: The launcher's log
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem "$env:RUNNER_TEMP\*\logs\*.log" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ }
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: Make the stand-in app, as a zip and as a disk image
+        run: |
+          app="BC Test App.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp /usr/bin/true "$app/Contents/MacOS/bc-test-app"
+          cat > "$app/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>bc-test-app</string>
+          <key>CFBundleIdentifier</key><string>io.github.blindcraftteam.bc-test-app</string>
+          <key>CFBundleName</key><string>BC Test App</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          </dict></plist>
+          EOF
+          ditto -c -k --keepParent "$app" bc-test-app-1.0.0-macos-universal.zip
+          hdiutil create -volname "BC Test App" -srcfolder "$app" -ov -format UDZO bc-test-app-1.0.0-macos-universal.dmg
+          ls -l *.zip *.dmg
+      - name: zip for this user (~/Applications)
+        timeout-minutes: 5
+        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/me" target/debug/examples/platform_check "$PWD/bc-test-app-1.0.0-macos-universal.zip"
+      - name: Disk image for everyone (/Applications)
+        timeout-minutes: 5
+        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/everyone" target/debug/examples/platform_check "$PWD/bc-test-app-1.0.0-macos-universal.dmg" --everyone
+      - name: The launcher's log
+        if: always()
+        run: cat "$RUNNER_TEMP"/*/logs/*.log || true
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Flatpak and Flatpak Builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder dbus-user-session
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: Build the launcher's Flatpak
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
+            --repo=build-flatpak/repo build-flatpak/build packaging/flatpak/io.github.BlindCraftTeam.Launcher.yml
+          flatpak build-bundle build-flatpak/repo launcher-test.flatpak io.github.BlindCraftTeam.Launcher \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: A Flatpak bundle, installed for this user
+        run: |
+          cp launcher-test.flatpak bc-test-app-1.0.0-linux-x86_64.flatpak
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/bundle" target/debug/examples/platform_check "$PWD/bc-test-app-1.0.0-linux-x86_64.flatpak"
+      - name: Inside the launcher's Flatpak, without the host (sandbox-only mode)
+        run: |
+          flatpak install --user --noninteractive launcher-test.flatpak
+          t="$HOME/.local/share/bc-test"
+          mkdir -p "$t/tgz/bc-test-app-1.0.0"
+          cp target/debug/examples/platform_check "$t/"
+          cp /usr/bin/true "$t/tgz/bc-test-app-1.0.0/bc-test-app"
+          tar -C "$t/tgz" -czf "$t/bc-test-app-1.0.0-linux-x86_64.tar.gz" bc-test-app-1.0.0
+          dbus-run-session -- flatpak run --no-talk-name=org.freedesktop.Flatpak --env=BLINDCRAFT_LAUNCHER_DATA="$t/data" \
+            --command="$t/platform_check" io.github.BlindCraftTeam.Launcher "$t/bc-test-app-1.0.0-linux-x86_64.tar.gz" --expect-sandbox
+      - name: The launcher's log
+        if: always()
+        run: cat "$RUNNER_TEMP"/*/logs/*.log "$HOME"/.local/share/bc-test/data/logs/*.log || true

@@ -22,6 +22,10 @@ pub enum How {
     WindowsInstaller { executable: Option<PathBuf>, uninstall: Option<String>, location: Option<PathBuf> },
     /// A macOS `.app` bundle.
     MacApp { bundle: PathBuf },
+    /// A Linux system package (`.deb`, `.rpm` or Arch package), installed for everyone with the
+    /// system's package tool (`manager`: apt, dnf, zypper, rpm or pacman); `executable` is the
+    /// program it starts with, when the launcher could tell.
+    SystemPackage { manager: String, package: String, executable: Option<PathBuf> },
 }
 
 impl How {
@@ -35,6 +39,7 @@ impl How {
             Self::WindowsInstaller { location: Some(l), .. } => format!("installed in {}", l.display()),
             Self::WindowsInstaller { .. } => "installed with its Windows installer".to_string(),
             Self::MacApp { bundle } => format!("{}", bundle.display()),
+            Self::SystemPackage { manager, package, .. } => format!("system package {package} ({manager}), for everyone on this computer"),
         }
     }
 }

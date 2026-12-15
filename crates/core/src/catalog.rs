@@ -98,7 +98,7 @@ const KNOWN: &[Known] = &[
         name: "BrailleCraft",
         description: "Braille translation and embossing for Windows, Linux, Mac and the web",
         flatpak_ids: &[],
-        icon: None,
+        icon: Some("packaging/icons/braillecraft.iconset/icon_128x128@2x.png"),
     },
 ];
 
@@ -153,14 +153,32 @@ pub fn from_org_repos(json: &str) -> Result<Vec<App>, ParseError> {
     Ok(apps)
 }
 
-/// The `owner/repo` of every line in `apps.md` that starts with a GitHub repository address
-/// (`https://github.com/owner/repo`, `github.com/owner/repo`, also as a Markdown list item), in
-/// order, each once. Every other line is skipped, so the file can explain itself.
-pub fn parse_apps_list(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// A project listed in `apps.md`: its repository (`owner/repo`) and, when the line gives one, the
+/// name to show for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedRepo {
+    pub repo: String,
+    pub name: Option<String>,
+}
+
+/// The projects in `apps.md`, in order, each once. A project is a line that starts with its GitHub
+/// address (`https://github.com/owner/repo`, with or without `https://` or `www.`, in `<…>` or
+/// after a list mark), or a Markdown link to it whose text is the name to show:
+/// `[ONLYOFFICE Desktop Editors](https://github.com/ONLYOFFICE/DesktopEditors)`. Other lines,
+/// headings and notes with an address inside a sentence, are skipped.
+pub fn parse_apps_list(text: &str) -> Vec<ListedRepo> {
+    let mut out: Vec<ListedRepo> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("+ ")).unwrap_or(line).trim_start();
+        // `[Name](address)`: the name, and the address inside the brackets.
+        let (name, line) = match line.strip_prefix('[').and_then(|rest| rest.split_once("](")) {
+            Some((name, rest)) => {
+                let name = name.trim();
+                (Some(name).filter(|n| !n.is_empty()).map(str::to_string), rest.split(')').next().unwrap_or("").trim())
+            }
+            None => (None, line),
+        };
         let line = line.strip_prefix('<').unwrap_or(line);
         let line = line.strip_prefix("https://").or_else(|| line.strip_prefix("http://")).unwrap_or(line);
         let line = line.strip_prefix("www.").unwrap_or(line);
@@ -173,8 +191,8 @@ pub fn parse_apps_list(text: &str) -> Vec<String> {
             continue;
         }
         let full = format!("{owner}/{repo}");
-        if !out.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
-            out.push(full);
+        if !out.iter().any(|r| r.repo.eq_ignore_ascii_case(&full)) {
+            out.push(ListedRepo { repo: full, name });
         }
     }
     out
@@ -189,7 +207,8 @@ struct RepoInfoJson {
 
 /// An app listed in `apps.md`: from GitHub's `GET /repos/{owner}/{repo}` reply when there is one,
 /// or from the address alone (`owner/repo`) when GitHub couldn't be asked.
-pub fn listed_app(repo: &str, info_json: Option<&str>) -> Result<App, ParseError> {
+/// `shown_name`, when given, is shown instead of the name made from the repository's name.
+pub fn listed_app(repo: &str, shown_name: Option<&str>, info_json: Option<&str>) -> Result<App, ParseError> {
     let (full, description) = match info_json {
         Some(json) => {
             let info: RepoInfoJson = serde_json::from_str(json).map_err(|e| ParseError(e.to_string()))?;
@@ -197,9 +216,13 @@ pub fn listed_app(repo: &str, info_json: Option<&str>) -> Result<App, ParseError
         }
         None => (repo.to_string(), None),
     };
-    let (owner, name) = full.split_once('/').ok_or_else(|| ParseError(format!("{full} is not owner/repo")))?;
-    let known = KNOWN.iter().find(|k| owner.eq_ignore_ascii_case(GITHUB_OWNER) && k.id == name.to_ascii_lowercase());
-    Ok(app_from_repo(owner, name, description.as_deref(), known))
+    let (owner, repo_name) = full.split_once('/').ok_or_else(|| ParseError(format!("{full} is not owner/repo")))?;
+    let known = KNOWN.iter().find(|k| owner.eq_ignore_ascii_case(GITHUB_OWNER) && k.id == repo_name.to_ascii_lowercase());
+    let mut app = app_from_repo(owner, repo_name, description.as_deref(), known);
+    if let Some(shown) = shown_name.map(str::trim).filter(|n| !n.is_empty()) {
+        app.name = shown.to_string();
+    }
+    Ok(app)
 }
 
 /// Adds `extra` apps to `apps`: an app whose repository is already in the list is left out, and
@@ -230,7 +253,11 @@ fn app_from_repo(owner: &str, repo_name: &str, description: Option<&str>, known:
         repo: format!("{owner}/{repo_name}"),
         publisher: if owner.eq_ignore_ascii_case(GITHUB_OWNER) { "BlindCraft Team".to_string() } else { owner.to_string() },
         flatpak_ids: known.map_or_else(Vec::new, |k| k.flatpak_ids.iter().map(|s| s.to_string()).collect()),
-        icon_url: known.and_then(|k| k.icon).map(|path| format!("https://raw.githubusercontent.com/{owner}/{repo_name}/HEAD/{path}")),
+        // A known app's own icon; otherwise its GitHub owner's picture, as GitHub shows beside it.
+        icon_url: Some(known.and_then(|k| k.icon).map_or_else(
+            || format!("https://github.com/{owner}.png?size=256"),
+            |path| format!("https://raw.githubusercontent.com/{owner}/{repo_name}/HEAD/{path}"),
+        )),
         id,
     }
 }
@@ -288,10 +315,27 @@ mod tests {
     fn apps_list() {
         // The file's own explanation, with its example address, adds no project.
         let listed = parse_apps_list(include_str!("../../../apps.md"));
-        assert!(!listed.iter().any(|r| r == "owner/repo"));
+        assert!(!listed.iter().any(|r| r.repo == "owner/repo"));
 
         let text = "# Projects\nhttps://github.com/storytold/craft-launcher\n- github.com/Some-One/my_tool.git\n* <https://www.github.com/a/b/releases>\n  https://github.com/STORYTOLD/craft-launcher/\nhttps://example.com/x/y\nhttps://github.com/onlyowner\nSee https://github.com/c/d for more.\n";
-        assert_eq!(parse_apps_list(text), ["storytold/craft-launcher", "Some-One/my_tool", "a/b"]);
+        let repos: Vec<_> = parse_apps_list(text).into_iter().map(|r| r.repo).collect();
+        assert_eq!(repos, ["storytold/craft-launcher", "Some-One/my_tool", "a/b"]);
+    }
+
+    #[test]
+    fn apps_list_names() {
+        // The named line comes first and wins; the plain repeat after it (for older launchers) is skipped.
+        let text = "[ONLYOFFICE Desktop Editors](https://github.com/ONLYOFFICE/DesktopEditors)\nhttps://github.com/ONLYOFFICE/DesktopEditors\n- [ NVDA ](github.com/nvaccess/nvda)\n[](https://github.com/a/b)\nhttps://github.com/c/d\nSee [this](https://github.com/e/f) too.\n";
+        let listed = parse_apps_list(text);
+        let got: Vec<_> = listed.iter().map(|r| (r.repo.as_str(), r.name.as_deref())).collect();
+        assert_eq!(
+            got,
+            [("ONLYOFFICE/DesktopEditors", Some("ONLYOFFICE Desktop Editors")), ("nvaccess/nvda", Some("NVDA")), ("a/b", None), ("c/d", None)]
+        );
+        let app = listed_app("ONLYOFFICE/DesktopEditors", Some("ONLYOFFICE Desktop Editors"), None).unwrap();
+        assert_eq!(app.name, "ONLYOFFICE Desktop Editors");
+        assert_eq!(app.id, "desktopeditors");
+        assert_eq!(app.publisher, "ONLYOFFICE");
     }
 
     #[test]
@@ -299,9 +343,9 @@ mod tests {
         let mut apps = builtin();
         let info = r#"{"full_name":"someone/ScanCraft","description":" A scanner "}"#;
         let extra = vec![
-            listed_app("someone/scancraft", Some(info)).unwrap(),
-            listed_app("BlindCraftTeam/tagcraft", None).unwrap(),
-            listed_app("storytold/craft-launcher", None).unwrap(),
+            listed_app("someone/scancraft", None, Some(info)).unwrap(),
+            listed_app("BlindCraftTeam/tagcraft", None, None).unwrap(),
+            listed_app("storytold/craft-launcher", None, None).unwrap(),
         ];
         assert_eq!(extra[0].description, "A scanner");
         assert_eq!(extra[2].name, "Craft Launcher");
@@ -317,7 +361,11 @@ mod tests {
                 ("craft-launcher", "storytold/craft-launcher"),
             ]
         );
-        assert_eq!(apps[3].icon_url, None);
+        assert_eq!(apps[3].icon_url.as_deref(), Some("https://github.com/someone.png?size=256"));
+        assert_eq!(
+            apps[2].icon_url.as_deref(),
+            Some("https://raw.githubusercontent.com/BlindCraftTeam/braillecraft/HEAD/packaging/icons/braillecraft.iconset/icon_128x128@2x.png")
+        );
         assert_eq!(apps[0].publisher, "BlindCraft Team");
         assert_eq!(apps[3].publisher, "someone");
         assert_eq!(apps[4].publisher, "storytold");

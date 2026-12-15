@@ -1,6 +1,11 @@
 //! Windows: installer programs and MSI packages (run and waited on, so the installer's own
 //! screens are used), and zip builds unpacked into `%LOCALAPPDATA%\Programs\BlindCraft\<App>`
 //! with a Start menu shortcut.
+//!
+//! Installed for everyone (Settings > Install folder), an MSI is installed per machine
+//! (`ALLUSERS=1`, Windows asks for permission), and a zip build goes into
+//! `%ProgramFiles%\BlindCraft\<App>` with a shortcut in the Start menu every user sees, copied there
+//! by one elevated step. An installer program asks its own question about who it is for.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,11 +19,15 @@ use crate::{detect, log, paths, util};
 
 pub fn run_installer(app: &App, file: &Path, msi: bool) -> Result<Record, InstallError> {
     log::line(format!("install: starting the {} installer and waiting for it to finish", app.name));
-    let status = if msi {
-        Command::new("msiexec").arg("/i").arg(file).status()?
-    } else {
-        Command::new(file).status()?
-    };
+    let status = super::queue::INSTALLER.alone(|| -> std::io::Result<std::process::ExitStatus> {
+        if msi {
+        // Windows Installer: per machine (Windows asks for permission) or for this user only.
+        let scope: &[&str] = if paths::install_for_everyone() { &["ALLUSERS=1"] } else { &["ALLUSERS=2", "MSIINSTALLPERUSER=1"] };
+        Command::new("msiexec").arg("/i").arg(file).args(scope).status()
+        } else {
+            Command::new(file).status()
+        }
+    })?;
     log::line(format!("install: installer ended: {status}"));
     if !status.success() {
         return Err(InstallError::Failed(format!(
@@ -52,7 +61,10 @@ pub fn run_uninstaller(app: &App, uninstall: Option<&str>) -> Result<(), Install
     }
 }
 
-pub fn install_zip(app: &App, _version: &str, file: &Path, previous: Option<&Record>) -> Result<Record, InstallError> {
+pub fn install_zip(app: &App, version: &str, file: &Path, previous: Option<&Record>) -> Result<Record, InstallError> {
+    if paths::install_for_everyone() && !paths::has_install_folder() {
+        return install_zip_for_everyone(app, version, file, previous);
+    }
     let base = paths::windows_programs_dir();
     let folder = base.join(&app.name);
     let staging = base.join(format!("{}.new", app.name));
@@ -84,6 +96,61 @@ pub fn install_zip(app: &App, _version: &str, file: &Path, previous: Option<&Rec
         super::remove_file_if_there(old_shortcut)?;
     }
     Ok(Record { id: app.id.clone(), version: None, how: How::Unpacked { folder, executable }, shortcut, by_launcher: true, installed_at: None })
+}
+
+/// A zip build for everyone: unpacked where this user can write, then put into
+/// `%ProgramFiles%\BlindCraft\<App>` (the old copy moved aside first and removed last) with an
+/// all-users Start menu shortcut, all in one elevated step.
+fn install_zip_for_everyone(app: &App, _version: &str, file: &Path, previous: Option<&Record>) -> Result<Record, InstallError> {
+    use super::elevate::{ps_quote, windows_admin_script};
+    let staging = paths::downloads_dir().join(format!("unzip-{}", app.id));
+    remove_dir_if_there(&staging)?;
+    if let Err(e) = unpack::unzip(file, &staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(InstallError::Failed(format!("The download could not be unpacked: {e}")));
+    }
+    let Some(staged_exe) = unpack::find_executable(&staging, &app.id, true) else {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(InstallError::NoExecutable);
+    };
+    let folder = paths::windows_all_users_programs_dir().join(&app.name);
+    let old = paths::windows_all_users_programs_dir().join(format!("{}.old", app.name));
+    let executable = folder.join(staged_exe.strip_prefix(&staging).unwrap_or(&staged_exe));
+    let menu = paths::windows_common_start_menu_dir();
+    let link = menu.join(format!("{}.lnk", app.name));
+    let working = executable.parent().unwrap_or(&executable).to_path_buf();
+    let q = |p: &Path| ps_quote(&p.to_string_lossy());
+    let script = format!(
+        "$dst = {dst}; $old = {old}\n\
+         if (Test-Path -LiteralPath $old) {{ Remove-Item -LiteralPath $old -Recurse -Force }}\n\
+         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null\n\
+         if (Test-Path -LiteralPath $dst) {{ Move-Item -LiteralPath $dst -Destination $old }}\n\
+         try {{ Copy-Item -LiteralPath {src} -Destination $dst -Recurse }} catch {{ if (Test-Path -LiteralPath $old) {{ Move-Item -LiteralPath $old -Destination $dst }}; throw }}\n\
+         if (Test-Path -LiteralPath $old) {{ Remove-Item -LiteralPath $old -Recurse -Force }}\n\
+         New-Item -ItemType Directory -Force -Path {menu} | Out-Null\n\
+         $s = (New-Object -ComObject WScript.Shell).CreateShortcut({link}); $s.TargetPath = {exe}; $s.WorkingDirectory = {work}; $s.Description = {desc}; $s.Save()",
+        dst = q(&folder),
+        old = q(&old),
+        src = q(&staging),
+        menu = q(&menu),
+        link = q(&link),
+        exe = q(&executable),
+        work = q(&working),
+        desc = ps_quote(&app.description),
+    );
+    let result = windows_admin_script(&script);
+    let _ = fs::remove_dir_all(&staging);
+    result?;
+    if !executable.is_file() {
+        return Err(InstallError::Failed(format!("{} was not found in {} after the install.", app.name, folder.display())));
+    }
+    if let Some(Record { shortcut: Some(old_shortcut), .. }) = previous
+        && *old_shortcut != link
+    {
+        super::remove_file_as_needed(old_shortcut)?;
+    }
+    log::line(format!("install: {} installed for everyone in {}", app.name, folder.display()));
+    Ok(Record { id: app.id.clone(), version: None, how: How::Unpacked { folder, executable }, shortcut: Some(link), by_launcher: true, installed_at: None })
 }
 
 /// A Start menu shortcut, made through PowerShell's WScript.Shell.

@@ -36,7 +36,8 @@ pub fn install_flatpak(app: &App, file: &Path) -> Result<Record, InstallError> {
         return Err(InstallError::MissingTool("flatpak"));
     }
     let file_text = file.to_string_lossy();
-    let ran = util::run("flatpak", &["install", "--user", "--noninteractive", "--reinstall", "--bundle", &file_text])?;
+    // Flatpak takes one install at a time too: in turn with the other system installer jobs.
+    let ran = super::queue::INSTALLER.alone(|| util::run("flatpak", &["install", "--user", "--noninteractive", "--reinstall", "--bundle", &file_text]))?;
     if !ran.success {
         let reason = ran.stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given").trim().to_string();
         return Err(InstallError::Failed(format!("Flatpak could not install it: {reason}")));
@@ -54,7 +55,7 @@ pub fn uninstall_flatpak(app_id: &str, user: bool) -> Result<(), InstallError> {
             "{app_id} is installed for everyone on this computer, which needs an administrator. Remove it with your software centre or \"flatpak uninstall {app_id}\"."
         )));
     }
-    let ran = util::run("flatpak", &["uninstall", "--user", "--noninteractive", app_id])?;
+    let ran = super::queue::INSTALLER.alone(|| util::run("flatpak", &["uninstall", "--user", "--noninteractive", app_id]))?;
     if ran.success {
         Ok(())
     } else {
@@ -101,10 +102,11 @@ pub fn install_unpacked(app: &App, version: &str, file: &Path, previous: Option<
     let icon = unpack::find_icon(&folder, &app.id);
     let shortcut = write_desktop_entry(app, version, &executable, icon.as_deref())?;
 
-    // Remove the versions this one replaces.
+    // Remove the versions this one replaces (the app's `home` folder, its settings when it runs
+    // inside the launcher's sandbox, stays).
     if let Ok(entries) = fs::read_dir(&app_dir) {
         for entry in entries.flatten() {
-            if entry.path() != folder {
+            if entry.path() != folder && entry.file_name() != "home" {
                 remove_dir_if_there(&entry.path())?;
             }
         }
@@ -133,6 +135,19 @@ fn set_executable(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Where an app run inside the launcher's sandbox keeps its settings: `home` beside its version
+/// folders (`<apps>/<id>/home`), so they last across updates.
+pub fn sandbox_home(executable: &Path) -> PathBuf {
+    let mut dir = executable.parent();
+    while let Some(d) = dir {
+        if d.parent().is_some_and(|p| p.parent().is_some_and(|pp| pp == paths::linux_apps_dir())) {
+            return d.parent().map_or_else(|| d.join("home"), |app| app.join("home"));
+        }
+        dir = d.parent();
+    }
+    executable.parent().unwrap_or(executable).join("home")
+}
+
 /// The text of a menu entry for an app the launcher installed.
 pub fn desktop_entry_text(app: &App, version: &str, exec: &Path, icon: Option<&Path>) -> String {
     let one_line = |s: &str| s.replace(['\n', '\r'], " ");
@@ -141,7 +156,18 @@ pub fn desktop_entry_text(app: &App, version: &str, exec: &Path, icon: Option<&P
     if !app.description.is_empty() {
         text.push_str(&format!("Comment={}\n", one_line(&app.description)));
     }
-    text.push_str(&format!("Exec={}\n", util::desktop_exec_quote(exec)));
+    if util::sandboxed_only() {
+        // Started through the launcher's Flatpak, inside its sandbox, with the app's own home.
+        let home = sandbox_home(exec);
+        text.push_str(&format!(
+            "Exec=flatpak run --env=HOME={} --command={} {}\n",
+            util::desktop_exec_quote(&home),
+            util::desktop_exec_quote(exec),
+            std::env::var("FLATPAK_ID").unwrap_or_default()
+        ));
+    } else {
+        text.push_str(&format!("Exec={}\n", util::desktop_exec_quote(exec)));
+    }
     if let Some(dir) = exec.parent() {
         text.push_str(&format!("Path={}\n", one_line(&dir.to_string_lossy())));
     }
@@ -173,5 +199,21 @@ mod tests {
         assert!(text.contains("Exec=\"/home/a b/apps/scancraft/0.1.0/bin/scancraft\"\n"));
         assert!(text.contains("Path=/home/a b/apps/scancraft/0.1.0/bin\n"));
         assert!(text.contains("Icon=scancraft\n"));
+    }
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::*;
+
+    /// An app run inside the launcher's sandbox keeps one home beside its versions, so an update
+    /// (a new version folder) keeps its settings.
+    #[test]
+    fn the_sandbox_home_is_beside_the_versions() {
+        let apps = paths::linux_apps_dir();
+        let exe = apps.join("scancraft").join("0.1.0").join("scancraft-0.1.0").join("scancraft");
+        assert_eq!(sandbox_home(&exe), apps.join("scancraft").join("home"));
+        let flat = apps.join("tagcraft").join("0.2.0").join("tagcraft");
+        assert_eq!(sandbox_home(&flat), apps.join("tagcraft").join("home"));
     }
 }

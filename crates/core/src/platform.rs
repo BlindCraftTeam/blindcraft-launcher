@@ -72,6 +72,8 @@ pub enum PackageKind {
     TarGz,
     Deb,
     Rpm,
+    /// An Arch Linux package (`.pkg.tar.zst`).
+    ArchPkg,
     /// A Windows installer program (`…-setup.exe`).
     SetupExe,
     Msi,
@@ -87,6 +89,7 @@ impl fmt::Display for PackageKind {
             Self::TarGz => "tar.gz archive",
             Self::Deb => ".deb package",
             Self::Rpm => ".rpm package",
+            Self::ArchPkg => "Arch package",
             Self::SetupExe => "installer",
             Self::Msi => "Windows Installer package",
             Self::Zip => "zip archive",
@@ -119,6 +122,8 @@ pub fn classify(file_name: &str) -> Option<FileInfo> {
         PackageKind::Flatpak
     } else if lower.ends_with(".appimage") {
         PackageKind::AppImage
+    } else if lower.ends_with(".pkg.tar.zst") || lower.ends_with(".pkg.tar.xz") {
+        PackageKind::ArchPkg
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         PackageKind::TarGz
     } else if lower.ends_with(".deb") {
@@ -149,7 +154,7 @@ pub fn classify(file_name: &str) -> Option<FileInfo> {
         Os::MacOs
     } else {
         match kind {
-            PackageKind::Flatpak | PackageKind::AppImage | PackageKind::Deb | PackageKind::Rpm => Os::Linux,
+            PackageKind::Flatpak | PackageKind::AppImage | PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg => Os::Linux,
             PackageKind::SetupExe | PackageKind::Msi => Os::Windows,
             PackageKind::Dmg => Os::MacOs,
             PackageKind::TarGz | PackageKind::Zip => return None,
@@ -194,6 +199,12 @@ fn runnable_arches(os: Os, arch: Arch) -> &'static [Arch] {
 /// The file to install on `os`/`arch`: the best kind first, then the native processor (a
 /// universal build counts as native).
 pub fn pick(assets: &[Asset], os: Os, arch: Arch) -> Option<(&Asset, FileInfo)> {
+    pick_with(assets, os, arch, install_preference(os))
+}
+
+/// [`pick`] from the kinds this computer can install, best first (Linux works them out at run
+/// time: a `.deb`, `.rpm` or Arch package first where the system takes one).
+pub fn pick_with<'a>(assets: &'a [Asset], os: Os, arch: Arch, preference: &[PackageKind]) -> Option<(&'a Asset, FileInfo)> {
     let arches = runnable_arches(os, arch);
     let mut best: Option<(usize, usize, &Asset, FileInfo)> = None;
     for asset in assets {
@@ -201,7 +212,7 @@ pub fn pick(assets: &[Asset], os: Os, arch: Arch) -> Option<(&Asset, FileInfo)> 
         if info.os != os {
             continue;
         }
-        let Some(kind_rank) = install_preference(os).iter().position(|k| *k == info.kind) else { continue };
+        let Some(kind_rank) = preference.iter().position(|k| *k == info.kind) else { continue };
         let arch_rank = match info.arch {
             None => 0,
             Some(a) => match arches.iter().position(|x| *x == a) {
@@ -307,6 +318,19 @@ mod tests {
         assert_eq!(pick(&files, Os::MacOs, Arch::Aarch64).unwrap().0.name, "a-1-macos-aarch64.dmg");
         assert_eq!(pick(&files, Os::MacOs, Arch::X86_64).unwrap().0.name, "a-1-macos-x86_64.dmg");
         assert_eq!(pick(&files, Os::Linux, Arch::X86_64).unwrap().0.name, "a-1-linux-x86_64.AppImage");
+    }
+
+    #[test]
+    fn arch_packages_and_system_preferences() {
+        assert_eq!(classify("blindcraft-launcher-0.1.2-1-x86_64.pkg.tar.zst").unwrap(), FileInfo { os: Os::Linux, arch: Some(Arch::X86_64), kind: PackageKind::ArchPkg });
+        let files: Vec<Asset> = ["a_1.0_amd64.deb", "a-1.0-1-x86_64.pkg.tar.zst", "a-1.0-linux-x86_64.AppImage"].into_iter().map(asset).collect();
+        // By default the launcher's own per-user kinds win.
+        assert_eq!(pick(&files, Os::Linux, Arch::X86_64).unwrap().0.name, "a-1.0-linux-x86_64.AppImage");
+        // Where the system takes its own packages, they come first.
+        let arch_first = [PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage, PackageKind::TarGz];
+        assert_eq!(pick_with(&files, Os::Linux, Arch::X86_64, &arch_first).unwrap().0.name, "a-1.0-1-x86_64.pkg.tar.zst");
+        let deb_first = [PackageKind::Deb, PackageKind::Flatpak, PackageKind::AppImage, PackageKind::TarGz];
+        assert_eq!(pick_with(&files, Os::Linux, Arch::X86_64, &deb_first).unwrap().0.name, "a_1.0_amd64.deb");
     }
 
     #[test]

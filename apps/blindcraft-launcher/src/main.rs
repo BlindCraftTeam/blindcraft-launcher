@@ -1,7 +1,8 @@
 //! BlindCraft Launcher: install, update and open the BlindCraft Team's apps.
 //!
-//! `--background` starts it in the tray (Start at login uses it). `--write-icons <folder>`
-//! writes the icon as PNG files for packaging and exits.
+//! `--background` starts it in the tray (Start at login uses it). `--mcp` runs it as an MCP
+//! server for AI assistants on standard input and output, with no window (docs/MCP.md).
+//! `--write-icons <folder>` writes the icon as PNG files for packaging and exits.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -27,6 +28,13 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        return;
+    }
+    if args.iter().any(|a| a == "--mcp") {
+        // No window and no single-instance claim: it runs beside an open window, with a log of
+        // its own.
+        log::init_as("blindcraft-launcher-mcp");
+        blindcraft_ui::mcp::run();
         return;
     }
     let background = args.iter().any(|a| a == "--background");

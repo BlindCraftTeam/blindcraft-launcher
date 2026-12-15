@@ -21,13 +21,18 @@ BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG)
 - The window is divided into named areas: the header, the page, and the status area.
 - Apps and fonts are real lists. The table view has real column headers. Pages and settings sections are tabs, and short choices are radio button groups.
 - Buttons say what they act on: "Install TagCraft", "More actions for ScanCraft", "Remove Abel".
-- Toggle buttons, such as Pin and Favourite, report whether they are on or off. Progress bars report their percentage.
+- Toggle buttons, such as Pin and Favourite, report whether they are on or off. Settings' on/off choices are switches that report their state, and their line of help is read as their description. Progress bars, including the disk bar in Settings › Storage, report their percentage.
+- In Settings › Appearance, the logo styles are a radio group named "Logo", and each style is read by its name ("Wordmark, accent B"). The live preview's sample buttons say in their names that they are samples and what they do.
+- Custom app icons: each app's "Set icon", "Change" and "Reset" buttons name the app ("Set icon for TagCraft"). The picture is chosen in the system's own file dialog. After Reset, focus moves to the same row's "Set icon" button.
+- Settings › Advanced › Reset asks before it acts: "Reset…" is replaced by "Cancel" and "Reset", focus moves to Cancel, and the question is announced.
+- Moving an app (Settings › Storage › Move) uses the system's own folder dialog. An app that can't be moved has its Move button turned off, and the reason is its description.
 - Every result (an install finishing, an update found, a search's number of matches, an error) is announced through the status line without moving focus. A repeated message is still announced.
 - Pictures from an app's page keep their descriptions. Icons that only decorate are hidden from the screen reader.
 
 **Seeing the screen**
 - Light, dark, or the system's own setting. Both color schemes meet the WCAG AA contrast ratios for text, controls and the focus ring.
-- Text and controls can be made larger, up to three times normal size, and the spacing can be changed.
+- Text and controls can be made larger, up to three times normal size (Settings › Appearance › Text size, or Ctrl and plus), and the spacing can be changed (Density). Text size scales text, controls and icons together, so text never spills out of its control.
+- The status line at the bottom wraps onto more lines when it needs them, so a long message is never cut off.
 - A clear focus ring always shows where you are, and the focused control is scrolled into view so it is never hidden.
 - The window works down to 320 pixels wide without sideways scrolling: the table turns into one column of cards on narrow windows.
 - An app's state ("Installed", "Update available", "Coming soon") is always written in words, never shown by color alone.
@@ -52,4 +57,4 @@ We want to hear from you about BlindCraft Launcher's accessibility: anything tha
 
 Please open an issue at https://github.com/BlindCraftTeam/blindcraft-launcher/issues. If you use a screen reader, please tell us which one, its version, and your operating system.
 
-This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0.
+This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 14, 2026.

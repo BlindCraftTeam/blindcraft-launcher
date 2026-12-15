@@ -1,4 +1,7 @@
-//! macOS: a disk image's `.app` (or a zipped `.app`) copied into `~/Applications`.
+//! macOS: a disk image's `.app` (or a zipped `.app`) copied into `~/Applications`, or into
+//! `/Applications` when apps are installed for everyone (Settings > Install folder). Where
+//! `/Applications` can't be written by this account, the copy runs as an administrator after the
+//! system's password dialog.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,13 +27,26 @@ fn find_app_bundle(dir: &Path, app: &App) -> Option<PathBuf> {
         .or_else(|| (bundles.len() == 1).then(|| bundles[0].clone()))
 }
 
-/// Copies a bundle into `~/Applications`, replacing an older copy only once the new one is in.
+/// Copies a bundle into the Applications folder, replacing an older copy only once the new one
+/// is in.
 fn place_bundle(app: &App, source: &Path) -> Result<Record, InstallError> {
-    let dir = paths::user_applications_dir();
-    fs::create_dir_all(&dir)?;
+    let dir = paths::mac_applications_dir();
     let name = source.file_name().ok_or(InstallError::NoExecutable)?;
     let target = dir.join(name);
     let staged = dir.join(format!(".{}.new", name.to_string_lossy()));
+    if fs::create_dir_all(&dir).is_err() || !writable(&dir) {
+        use super::elevate::{mac_admin_shell, sh_quote};
+        let q = |p: &Path| sh_quote(&p.to_string_lossy());
+        let command = format!(
+            "/bin/rm -rf {staged} && /usr/bin/ditto {src} {staged} && /bin/rm -rf {target} && /bin/mv {staged} {target}",
+            staged = q(&staged),
+            src = q(source),
+            target = q(&target),
+        );
+        mac_admin_shell(&command)?;
+        log::line(format!("install: placed {} as an administrator", target.display()));
+        return Ok(Record { id: app.id.clone(), version: None, how: How::MacApp { bundle: target }, shortcut: None, by_launcher: true, installed_at: None });
+    }
     remove_dir_if_there(&staged)?;
     let (src, dst) = (source.to_string_lossy(), staged.to_string_lossy());
     let ran = util::run("ditto", &[&src, &dst])?;
@@ -75,6 +91,14 @@ pub fn install_zip(app: &App, file: &Path) -> Result<Record, InstallError> {
     };
     let _ = fs::remove_dir_all(&staging);
     result
+}
+
+/// Whether this account can write in `dir` (tried, not guessed from the permissions).
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".blindcraft-write-test-{}", std::process::id()));
+    let ok = fs::write(&probe, b"").is_ok();
+    let _ = fs::remove_file(&probe);
+    ok
 }
 
 /// A bundle's version (`CFBundleShortVersionString`).

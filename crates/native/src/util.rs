@@ -54,6 +54,32 @@ pub fn in_flatpak() -> bool {
     cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some()
 }
 
+/// Whether the launcher's Flatpak can run programs on the host (`flatpak-spawn --host`), worked
+/// out once per run. Always true outside a Flatpak.
+pub fn host_reachable() -> bool {
+    static REACHABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REACHABLE.get_or_init(|| {
+        if !in_flatpak() {
+            return true;
+        }
+        let ok = std::process::Command::new("flatpak-spawn")
+            .args(["--host", "true"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        crate::log::line(if ok { "flatpak: the host can be reached" } else { "flatpak: the host can't be reached; apps are installed and run inside this sandbox" });
+        ok
+    })
+}
+
+/// The launcher is a Flatpak that can't reach the host: apps are unpacked into its own folder
+/// and run inside its sandbox, as ArtCraft Launcher does.
+pub fn sandboxed_only() -> bool {
+    in_flatpak() && !host_reachable()
+}
+
 /// A command for `program`, run on the host when the launcher is a Flatpak.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     command_in(program, None)
@@ -62,7 +88,7 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
 /// A command for `program`, started in folder `dir` when given; run on the host when the
 /// launcher is a Flatpak.
 pub fn command_in(program: impl AsRef<std::ffi::OsStr>, dir: Option<&Path>) -> std::process::Command {
-    if in_flatpak() {
+    if in_flatpak() && host_reachable() {
         let mut c = std::process::Command::new("flatpak-spawn");
         c.arg("--host");
         if let Some(dir) = dir {

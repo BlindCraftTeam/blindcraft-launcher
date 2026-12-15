@@ -4,6 +4,7 @@
 pub mod detect;
 pub mod download;
 pub mod github;
+pub mod github_budget;
 pub mod http;
 pub mod install;
 pub mod launch;
@@ -11,6 +12,8 @@ pub mod log;
 pub mod paths;
 pub mod records;
 pub mod running;
+pub mod shortcut_icon;
+pub mod storage;
 pub mod system;
 pub mod util;
 

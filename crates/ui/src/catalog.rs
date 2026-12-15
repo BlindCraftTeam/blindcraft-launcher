@@ -5,13 +5,13 @@
 //! real table with column headers; both read in the order they're drawn.
 
 use egui::accesskit::Role;
-use egui::{RichText, Ui, UiBuilder};
+use egui::Ui;
 
 use blindcraft_core::release::human_size;
 use blindcraft_native::github::AppRelease;
 
 use crate::a11y;
-use crate::app::{FocusTarget, Job, LauncherApp, Screen, Status};
+use crate::app::{FocusTarget, Job, LauncherApp, Screen};
 use crate::settings::{Sort, View};
 use crate::theme;
 
@@ -21,6 +21,11 @@ pub(crate) enum Place {
     Card,
     Row,
     Details,
+}
+
+/// Whether `app` is one of the BlindCraft Team's own (not a project listed in apps.md).
+pub(crate) fn is_team_app(app: &blindcraft_core::App) -> bool {
+    app.repo.split('/').next().is_some_and(|owner| owner.eq_ignore_ascii_case(blindcraft_core::catalog::GITHUB_OWNER))
 }
 
 impl LauncherApp {
@@ -33,6 +38,11 @@ impl LauncherApp {
             .apps
             .iter()
             .filter(|e| self.settings.hidden.contains(&e.app.id) == self.settings.showing_hidden)
+            .filter(|e| match self.origin {
+                crate::chrome::Origin::All => true,
+                crate::chrome::Origin::Team => is_team_app(&e.app),
+                crate::chrome::Origin::Community => !is_team_app(&e.app),
+            })
             .filter(|e| {
                 needle.is_empty()
                     || e.app.name.to_lowercase().contains(&needle)
@@ -91,16 +101,21 @@ impl LauncherApp {
         let rest: Vec<String> = ids.iter().filter(|id| !pinned.contains(id)).cloned().collect();
         // A table needs room for its columns; in a narrow window the cards stack instead.
         let table = self.settings.view == View::Table && ui.available_width() >= 640.0;
+        let t = theme::Tokens::get(ui.ctx());
         if !pinned.is_empty() {
-            a11y::heading(ui, "Pinned", 2);
+            let r = crate::widgets::hud(ui, "Pinned", t.faint);
+            ui.ctx().accesskit_node_builder(r.id, |node| {
+                node.set_role(Role::Heading);
+                node.set_level(2);
+            });
+            ui.add_space(12.0);
             self.group(ui, &pinned, table, "Pinned apps");
-            ui.add_space(10.0);
-            a11y::heading(ui, if self.settings.showing_hidden { "Hidden apps" } else { "All apps" }, 2);
-        } else {
-            a11y::heading(ui, if self.settings.showing_hidden { "Hidden apps" } else { "All apps" }, 2);
+            if !rest.is_empty() {
+                ui.add_space(28.0);
+            }
         }
         if !rest.is_empty() {
-            let name = if self.settings.showing_hidden { "Hidden apps" } else { "BlindCraft apps" };
+            let name = if self.settings.showing_hidden { "Hidden apps" } else { "Apps" };
             self.group(ui, &rest, table, name);
         }
     }
@@ -113,190 +128,10 @@ impl LauncherApp {
         }
     }
 
-    // ---- cards ----
-
-    fn grid(&mut self, ui: &mut Ui, ids: &[String], name: &str) {
-        let card_w = match self.settings.view {
-            View::Small => 250.0,
-            View::Medium | View::Table => 320.0,
-            View::Large => 420.0,
-        };
-        let gap = 12.0;
-        let avail = ui.available_width();
-        let columns = (((avail + gap) / (card_w + gap)).floor() as usize).max(1);
-        let width = ((avail - gap * (columns as f32 - 1.0)) / columns as f32).max(200.0_f32.min(avail));
-        let list_name = format!("{name}, {}", ids.len());
-        ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label(list_name), |ui| {
-            for row in ids.chunks(columns) {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for id in row {
-                        let Some(entry) = self.entry(id).cloned() else { continue };
-                        ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.set_width(width);
-                            ui.push_id(id, |ui| {
-                                ui.scope_builder(
-                                    UiBuilder::new().accessibility_role(Role::ListItem).accessibility_label(entry.app.name.clone()),
-                                    |ui| self.card(ui, &entry),
-                                );
-                            });
-                        });
-                    }
-                });
-                ui.add_space(gap);
-            }
-        });
-    }
-
-    fn card(&mut self, ui: &mut Ui, entry: &AppRelease) {
-        let p = theme::palette(ui.ctx().theme());
-        let id = entry.app.id.clone();
-        egui::Frame::new()
-            .fill(p.card)
-            .stroke(egui::Stroke::new(1.0, p.button_border))
-            .corner_radius(egui::CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let icon = match self.settings.view {
-                    View::Small => 40.0,
-                    View::Large => 72.0,
-                    _ => 56.0,
-                };
-                ui.horizontal(|ui| {
-                    self.app_icon(ui, entry, icon);
-                    ui.vertical(|ui| {
-                        a11y::heading(ui, &entry.app.name, 3);
-                        a11y::secondary(ui, &format!("by {}", entry.app.publisher));
-                    });
-                });
-                if !entry.app.description.is_empty() {
-                    let lines = if self.settings.view == View::Small { 2 } else { 3 };
-                    a11y::text_lines(ui, &entry.app.description, lines);
-                }
-                let line = self.version_line(entry);
-                a11y::text(ui, &line);
-                self.job_and_notes(ui, entry, Place::Card);
-                self.actions(ui, entry, Place::Card);
-                let r = a11y::link(ui, &format!("{} details", entry.app.name));
-                self.take_focus(&FocusTarget::Details(id.clone()), &r);
-                if r.clicked() {
-                    self.open_details(&id);
-                }
-            });
-    }
-
-    /// The app's icon, beside its name. Decorative: the name next to it says what it is, so it
-    /// has no node of its own for a screen reader.
-    pub(crate) fn app_icon(&mut self, ui: &mut Ui, entry: &AppRelease, size: f32) {
-        let Some(url) = entry.app.icon_url.clone() else {
-            ui.add_space(0.0);
-            return;
-        };
-        self.ensure_picture(ui.ctx(), &url);
-        match self.pictures.get(&url) {
-            Some(crate::details::PictureState::Ready(texture)) => {
-                let r = ui.add(egui::Image::new((texture.id(), egui::vec2(size, size))).corner_radius(egui::CornerRadius::same((size * 0.2) as u8)));
-                ui.ctx().accesskit_node_builder(r.id, |node| node.set_hidden());
-            }
-            _ => {
-                ui.allocate_space(egui::vec2(size, size));
-            }
-        }
-    }
-
     pub(crate) fn open_details(&mut self, id: &str) {
         self.screen = Screen::Details { id: id.to_string(), tab: crate::details::Tab::Overview };
         self.focus = Some(FocusTarget::Named("details-top".into()));
         self.set_status(format!("{} details. Overview.", self.app_name(id)));
-    }
-
-    // ---- table ----
-
-    fn table(&mut self, ui: &mut Ui, ids: &[String], name: &str) {
-        let avail = ui.available_width();
-        // App, Description, Publisher, Version, Actions.
-        let widths = [avail * 0.17, avail * 0.27, avail * 0.12, avail * 0.16, avail * 0.28];
-        let table_name = format!("{name}, {} rows", ids.len());
-        ui.scope_builder(UiBuilder::new().accessibility_role(Role::Table).accessibility_label(table_name), |ui| {
-            // Header row: the App and Version headers sort the table.
-            ui.scope_builder(UiBuilder::new().accessibility_role(Role::Row), |ui| {
-                ui.horizontal(|ui| {
-                    let headers = ["App", "Description", "Publisher", "Version", "Actions"];
-                    for (i, header) in headers.iter().enumerate() {
-                        ui.allocate_ui_with_layout(egui::vec2(widths[i], theme::TARGET), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_width(widths[i] - 8.0);
-                            ui.scope_builder(UiBuilder::new().accessibility_role(Role::ColumnHeader).accessibility_label(*header), |ui| {
-                                match *header {
-                                    "App" => self.sort_header(ui, "App", Sort::NameAsc, Sort::NameDesc),
-                                    "Version" => self.sort_header(ui, "Version", Sort::RecentlyUpdated, Sort::RecentlyUpdated),
-                                    _ => {
-                                        ui.label(RichText::new(*header).strong());
-                                    }
-                                }
-                            });
-                        });
-                    }
-                });
-            });
-            ui.separator();
-            for id in ids {
-                let Some(entry) = self.entry(id).cloned() else { continue };
-                ui.push_id(id, |ui| {
-                    ui.scope_builder(UiBuilder::new().accessibility_role(Role::Row).accessibility_label(entry.app.name.clone()), |ui| {
-                        ui.horizontal_top(|ui| {
-                            let cell = |ui: &mut Ui, i: usize, f: &mut dyn FnMut(&mut Ui)| {
-                                ui.allocate_ui_with_layout(egui::vec2(widths[i], 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                                    ui.set_width(widths[i] - 8.0);
-                                    ui.scope_builder(UiBuilder::new().accessibility_role(Role::Cell), |ui| f(ui));
-                                });
-                            };
-                            cell(ui, 0, &mut |ui| {
-                                self.app_icon(ui, &entry, 32.0);
-                                let r = a11y::link(ui, &entry.app.name);
-                                a11y::describe(ui, &r, &format!("Opens the details of {}.", entry.app.name));
-                                self.take_focus(&FocusTarget::Details(entry.app.id.clone()), &r);
-                                if r.clicked() {
-                                    self.open_details(&entry.app.id);
-                                }
-                            });
-                            cell(ui, 1, &mut |ui| {
-                                a11y::text(ui, &entry.app.description);
-                            });
-                            cell(ui, 2, &mut |ui| {
-                                a11y::text(ui, &entry.app.publisher);
-                            });
-                            cell(ui, 3, &mut |ui| {
-                                let line = self.version_line(&entry);
-                                a11y::text(ui, &line);
-                            });
-                            cell(ui, 4, &mut |ui| {
-                                self.job_and_notes(ui, &entry, Place::Row);
-                                self.actions(ui, &entry, Place::Row);
-                            });
-                        });
-                    });
-                });
-                ui.separator();
-            }
-        });
-    }
-
-    fn sort_header(&mut self, ui: &mut Ui, label: &str, first: Sort, second: Sort) {
-        let active = self.settings.sort == first || self.settings.sort == second;
-        let direction = match self.settings.sort {
-            s if s == first && first != second => ", sorted A to Z",
-            s if s == second && first != second => ", sorted Z to A",
-            s if s == first => ", sorted newest first",
-            _ => "",
-        };
-        let text = format!("{label}{}", if active { direction } else { "" });
-        let r = a11y::button(ui, &text, &format!("Sorts the table by {}.", label.to_lowercase()));
-        if r.clicked() {
-            self.settings.sort = if self.settings.sort == first && first != second { second } else { first };
-            self.save_settings();
-            self.set_status(format!("Sorted by {}.", self.settings.sort.label().to_lowercase()));
-        }
     }
 
     // ---- what's happening, and the buttons ----
@@ -370,94 +205,6 @@ impl LauncherApp {
         }
     }
 
-    /// The main button (Install, Update, Open…), Open beside a waiting update, the pin toggle and
-    /// the More actions menu.
-    pub(crate) fn actions(&mut self, ui: &mut Ui, entry: &AppRelease, place: Place) {
-        let id = entry.app.id.clone();
-        let name = entry.app.name.clone();
-        if self.jobs.contains_key(&id) {
-            return;
-        }
-        let status = self.status_of(entry);
-        let ctx = ui.ctx().clone();
-        let latest = entry.release.as_ref().map(|r| r.version_text()).unwrap_or_default();
-        let installed_version = self.installed.get(&id).and_then(|r| r.version.clone());
-        // An app held at a version it doesn't have yet installs that version.
-        let held = self.settings.pinned_versions.get(&id).cloned().filter(|tag| {
-            let want = blindcraft_core::Version::parse(tag);
-            want.is_some() && installed_version.as_deref().and_then(blindcraft_core::Version::parse) != want
-        });
-        if held.is_some() {
-            self.ensure_releases(&ctx, &id);
-        }
-        ui.horizontal_wrapped(|ui| {
-            let primary = FocusTarget::Primary(id.clone());
-            if let Some(tag) = &held {
-                let version = blindcraft_core::Version::parse(tag).map_or_else(|| tag.clone(), |v| v.to_string());
-                let r = a11y::primary_button(ui, &format!("Install {name} version {version}"), &format!("{name} is held at {version}."));
-                self.take_focus(&primary, &r);
-                if r.clicked() {
-                    self.install(&ctx, &id);
-                }
-                if status.is_installed() && a11y::button(ui, &format!("Open {name}"), "").clicked() {
-                    self.open_app(&id);
-                }
-            } else {
-            match status {
-                Status::Available => {
-                    let size = self.choice(entry).map(|(a, info)| format!("{} ({})", info.kind, human_size(a.size))).unwrap_or_default();
-                    let r = a11y::primary_button(ui, &format!("Install {name} {latest}"), &format!("Downloads the {size}, checks it and installs it."));
-                    self.take_focus(&primary, &r);
-                    if r.clicked() {
-                        self.install(&ctx, &id);
-                    }
-                }
-                Status::UpdateAvailable => {
-                    let r = a11y::primary_button(ui, &format!("Update {name} to {latest}"), &self.version_line(entry));
-                    self.take_focus(&primary, &r);
-                    if r.clicked() {
-                        self.install(&ctx, &id);
-                    }
-                    let open_label = match &installed_version {
-                        Some(v) => format!("Open {name} {v}"),
-                        None => format!("Open {name}"),
-                    };
-                    let about = format!("Opens {} without updating. {latest} stays available.", installed_version.clone().unwrap_or_default());
-                    if a11y::button(ui, &open_label, &about).clicked() {
-                        self.open_app(&id);
-                    }
-                }
-                Status::UpToDate | Status::Installed => {
-                    let r = a11y::primary_button(ui, &format!("Open {name}"), &self.version_line(entry));
-                    self.take_focus(&primary, &r);
-                    if r.clicked() {
-                        self.open_app(&id);
-                    }
-                }
-                Status::NotAvailable => {
-                    let r = a11y::button(ui, &format!("Download {name}"), "Opens the release page, which lists every download.");
-                    self.take_focus(&primary, &r);
-                    if r.clicked() {
-                        let url = entry.release.as_ref().map(|r| r.page_url.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| entry.app.releases_url());
-                        self.open_target(&url);
-                    }
-                }
-                Status::Checking | Status::Offline | Status::ComingSoon => {
-                    ui.add_enabled_ui(false, |ui| a11y::button(ui, &format!("{name}: {}", status.words()), ""));
-                }
-            }
-            }
-            if place != Place::Details {
-                let pinned = self.settings.is_pinned(&id);
-                let label = if pinned { format!("Unpin {name}") } else { format!("Pin {name} to top") };
-                if !self.settings.hidden.contains(&id) && a11y::toggle_button(ui, &label, pinned, "").clicked() {
-                    self.toggle_pin(&id);
-                }
-            }
-            self.more_menu(ui, entry, place);
-        });
-    }
-
     pub(crate) fn toggle_pin(&mut self, id: &str) {
         let name = self.app_name(id);
         if self.settings.is_pinned(id) {
@@ -483,22 +230,21 @@ impl LauncherApp {
     }
 
     /// The "More actions for <app>" menu: everything that isn't the main button.
-    fn more_menu(&mut self, ui: &mut Ui, entry: &AppRelease, place: Place) {
+    pub(crate) fn more_menu(&mut self, ui: &mut Ui, entry: &AppRelease, place: Place, size: f32) {
         let id = entry.app.id.clone();
         let name = entry.app.name.clone();
-        let button = a11y::button(ui, "More…", "");
-        a11y::name(ui, &button, &format!("More actions for {name}"));
+        let button = crate::widgets::menu_square(ui, &name, size);
         self.take_focus(&FocusTarget::Menu(id.clone()), &button);
         let status = self.status_of(entry);
         let ctx = ui.ctx().clone();
         let popup_id = ui.make_persistent_id(("more-menu", &id));
         let was_open = egui::Popup::is_id_open(&ctx, popup_id);
         let mut chosen: Option<MenuAction> = None;
-        egui::Popup::menu(&button).id(popup_id).show(|ui| {
-            ui.set_min_width(220.0);
+        crate::widgets::menu_popup_id(&button, popup_id, |ui| {
             a11y::region(ui, Role::Menu, &format!("More actions for {name}"));
             let mut item = |ui: &mut Ui, label: &str, action: MenuAction| {
-                let r = a11y::menu_item(ui, label);
+                let danger = matches!(action, MenuAction::Uninstall);
+                let r = crate::widgets::menu_item(ui, label, danger);
                 if !was_open && chosen.is_none() && matches!(action, MenuAction::First(_)) {
                     r.request_focus();
                 }
@@ -552,10 +298,10 @@ impl LauncherApp {
                 }
                 add(ui, "Uninstall…", MenuAction::Uninstall);
             }
-            ui.separator();
+            crate::widgets::menu_separator(ui);
             add(ui, "GitHub repository", MenuAction::Url(entry.app.repo_url()));
             add(ui, "All releases", MenuAction::Url(entry.app.releases_url()));
-            ui.separator();
+            crate::widgets::menu_separator(ui);
             add(ui, if self.settings.hidden.contains(&id) { "Unhide app" } else { "Hide app" }, MenuAction::Hide);
         });
         let Some(action) = chosen else { return };

@@ -4,18 +4,26 @@
 pub mod a11y;
 mod announcements;
 mod app;
+mod appearance;
+mod brand;
+mod cards;
 mod catalog;
 mod chrome;
+mod custom_icons;
 mod details;
 mod dialogs;
 mod fonts;
 pub mod icon;
+mod icons;
 mod markdown;
+pub mod mcp;
 mod nightly;
 mod self_update;
 pub mod settings;
 mod settings_page;
+mod settings_parts;
 pub mod theme;
+mod widgets;
 
 pub use app::{background_check, Hooks, LauncherApp, Page, TrayCommand};
 

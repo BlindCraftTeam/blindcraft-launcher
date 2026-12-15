@@ -95,6 +95,77 @@ pub fn folder_size(path: &Path) -> u64 {
     fs::read_dir(path).map(|entries| entries.flatten().map(|e| folder_size(&e.path())).sum()).unwrap_or(0)
 }
 
+/// Moves `from` to `to`: renamed where they are on one disk, copied and then removed where not.
+/// Links are copied as links, never followed.
+pub fn move_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    if let Err(e) = copy_tree(from, to) {
+        let _ = fs::remove_dir_all(to);
+        let _ = fs::remove_file(to);
+        return Err(e);
+    }
+    let meta = fs::symlink_metadata(from)?;
+    if meta.is_dir() { fs::remove_dir_all(from) } else { fs::remove_file(from) }
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(fs::read_link(from)?, to);
+        #[cfg(not(unix))]
+        return Ok(());
+    }
+    if meta.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        fs::copy(from, to).map(|_| ())
+    }
+}
+
+/// Points the downloads at `folder` (`None`: the launcher's own folder) and moves what is in the
+/// old downloads folder there. Returns the new downloads folder. Only call it while nothing is
+/// downloading: a download writes into the folder.
+pub fn move_download_cache(folder: Option<PathBuf>) -> Result<PathBuf, String> {
+    let old = paths::downloads_dir();
+    let was = paths::downloads_folder_is_custom().then(|| old.parent().map(Path::to_path_buf)).flatten();
+    paths::set_downloads_folder(folder.clone());
+    let new = paths::downloads_dir();
+    if new == old {
+        return Ok(new);
+    }
+    let result = (|| -> std::io::Result<()> {
+        fs::create_dir_all(&new)?;
+        if let Ok(entries) = fs::read_dir(&old) {
+            for entry in entries.flatten() {
+                move_tree(&entry.path(), &new.join(entry.file_name()))?;
+            }
+        }
+        let _ = fs::remove_dir(&old);
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            log::line(format!("system: downloads moved from {} to {}", old.display(), new.display()));
+            Ok(new)
+        }
+        Err(e) => {
+            paths::set_downloads_folder(was);
+            Err(e.to_string())
+        }
+    }
+}
+
 /// Removes everything in the downloads folder.
 pub fn clear_download_cache() -> Result<u64, String> {
     let dir = paths::downloads_dir();
@@ -164,6 +235,7 @@ pub fn add_desktop_shortcut(name: &str, description: &str, record: &crate::recor
                 How::Flatpak { app_id, user } => format!("flatpak run {} {app_id}", if *user { "--user" } else { "--system" }),
                 How::AppImage { file } => util::desktop_exec_quote(file),
                 How::Unpacked { executable, .. } => util::desktop_exec_quote(executable),
+                How::SystemPackage { executable: Some(exe), .. } => util::desktop_exec_quote(exe),
                 _ => return Err("The launcher can't tell which program to point the shortcut at.".into()),
             };
             let file = desktop.join(format!("{}.desktop", name.replace(['/', ' '], "-")));

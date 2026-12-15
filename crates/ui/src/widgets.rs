@@ -1,0 +1,635 @@
+//! Building blocks in ArtCraft Launcher's style (its `widgets.rs`, `buttons.rs` and `bar.rs`, MIT
+//! OR Apache-2.0, see ATTRIBUTION.md): small upper-case labels, square buttons, joined tab cells,
+//! icon squares, the pin, the "…" menu, footer logo links and two-colour app names.
+//!
+//! Every control gives screen readers its full name, role and state: an icon-only button is named
+//! for what it does and which app it is for ("Pin ScanCraft to top"), and a short visible label
+//! ("Open") is the start of a longer accessible name ("Open ScanCraft") (2.5.3, 4.1.2). Upper-case
+//! text is drawn upper case but read as written. Every control draws the focus ring (2.4.7).
+
+use std::sync::Arc;
+
+use egui::{Color32, CornerRadius, Galley, Rect, Response, Sense, Stroke, Ui, vec2};
+
+use crate::theme::{self, Tokens};
+
+/// `text` laid out upper case in `family`, `spacing` points between letters.
+pub fn caps(ui: &Ui, text: &str, size: f32, family: egui::FontFamily, spacing: f32, color: Color32) -> Arc<Galley> {
+    let format = egui::TextFormat { font_id: egui::FontId::new(size, family), color, extra_letter_spacing: spacing, ..Default::default() };
+    ui.painter().layout_job(egui::text::LayoutJob::single_section(text.to_uppercase(), format))
+}
+
+/// A small upper-case, widely spaced label (ArtCraft's `.hud-label`).
+pub fn hud_galley(ui: &Ui, text: &str, color: Color32) -> Arc<Galley> {
+    caps(ui, text, theme::HUD_SIZE, theme::semibold(), theme::HUD_SPACING, color)
+}
+
+fn paint_left(ui: &Ui, rect: Rect, galley: Arc<Galley>, color: Color32) {
+    let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley_with_override_text_color(pos, galley, color);
+}
+
+fn paint_centred(ui: &Ui, rect: Rect, galley: Arc<Galley>, color: Color32) {
+    ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+/// An upper-case label.
+pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    let galley = hud_galley(ui, text, color);
+    let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    paint_left(ui, rect, galley, color);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    resp
+}
+
+/// "01 / Features": a section eyebrow.
+pub fn eyebrow(ui: &mut Ui, index: &str, label: &str) {
+    let t = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let r = hud(ui, &format!("{index} / {label}"), t.muted);
+        // Read as a heading, so a screen reader can jump between the sections.
+        let name = label.to_string();
+        ui.ctx().accesskit_node_builder(r.id, |node| {
+            node.set_role(egui::accesskit::Role::Heading);
+            node.set_level(3);
+            node.set_label(name);
+        });
+    });
+}
+
+/// A vertical hairline `height` tall.
+pub fn rule(ui: &mut Ui, height: f32) {
+    let t = Tokens::get(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, height), Sense::hover());
+    ui.painter().vline(rect.center().x, rect.y_range(), t.hairline());
+}
+
+/// The house focus ring: 2 px, outside the control, square. Drawn on a sublayer just above the
+/// control's, so a neighbour drawn later can't cover it. A control that gains focus scrolls into
+/// view, so it is never hidden under the header or the footer (2.4.7, 2.4.11).
+pub fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
+    if resp.gained_focus() {
+        resp.scroll_to_me(None);
+    }
+    if resp.has_focus() {
+        paint_focus_ring(ui, resp.rect, t);
+    }
+}
+
+/// [`paint_focus`] round `rect`.
+pub fn paint_focus_ring(ui: &Ui, rect: Rect, t: &Tokens) {
+    let parent = ui.layer_id();
+    let ring = egui::LayerId::new(parent.order, parent.id.with("focus-ring"));
+    ui.ctx().set_sublayer(parent, ring);
+    ui.painter()
+        .clone()
+        .with_layer_id(ring)
+        .rect_stroke(rect.expand(1.0), CornerRadius::ZERO, Stroke::new(theme::FOCUS_WIDTH, t.focus), egui::StrokeKind::Outside);
+}
+
+/// Which button look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A button in a table row: white with a light border.
+    TableAction,
+    /// An update in a table row: a pale blue fill.
+    TableUpdate,
+    /// The one blue action of a prompt (Install in the confirm dialog).
+    Consent,
+    /// The raised control surface.
+    Primary,
+    /// A toolbar control beside icon squares: the hairline border.
+    Toolbar,
+    /// The card surface with a neutral border.
+    Secondary,
+    /// A destructive action in red.
+    Danger,
+}
+
+/// A button's label, laid out.
+pub fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
+    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()), Tokens::get(ui.ctx()).ink)
+}
+
+/// A button's natural width: 16 px of padding each side, at least `minimum`.
+pub fn button_width(ui: &Ui, text: &str, minimum: f32) -> f32 {
+    (button_label(ui, text).size().x + 32.0).max(minimum)
+}
+
+/// A square button showing `text`, read out as `label`, at least `width` wide.
+pub fn labelled_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, width: f32) -> Response {
+    let h = theme::control_h(ui).max(ui.spacing().interact_size.y);
+    sized_button(ui, text, label, kind, vec2(width, h))
+}
+
+/// A square button showing and read out as `text`.
+pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
+    labelled_button(ui, text, text, kind, width)
+}
+
+/// A square button at a fixed size.
+pub fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, minimum: egui::Vec2) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let galley = button_label(ui, text);
+    let size = vec2((galley.size().x + 32.0).max(minimum.x), minimum.y);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    let hovered = resp.hovered() && enabled;
+    let pressed = enabled && resp.is_pointer_button_down_on();
+    let (fill, border, color) = match kind {
+        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
+        Kind::Danger => (t.surface, t.line_strong, t.bad),
+        _ if pressed => (t.pressed, t.accent, t.ink),
+        _ if hovered => (t.hover, t.hover_border, t.ink),
+        Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
+        Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
+        Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
+        Kind::Primary => (t.control, t.line_strong, t.ink),
+        Kind::Toolbar => (t.control, t.line, t.ink),
+        Kind::Secondary => (t.surface, t.line_strong, t.ink),
+    };
+    ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    paint_centred(ui, rect, galley, color);
+    paint_focus(ui, &resp, &t);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// One option in a [`cells`] row.
+pub struct Cell<'a> {
+    pub label: &'a str,
+    pub tip: &'a str,
+    /// A count after the label.
+    pub count: Option<usize>,
+}
+
+/// Mutually exclusive options in a row of joined hairline cells, the chosen one white with a blue
+/// rule under it: ArtCraft's page and section tabs. Each is read as a tab, selected or not.
+/// `height` 0 uses the control height. Returns whether the choice changed.
+pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], height: f32) -> bool {
+    cells_as(ui, value, options, height, egui::accesskit::Role::Tab)
+}
+
+/// [`cells`] as a choice in Settings: a radio group named `label` (with `help` as its
+/// description), each cell a radio button, checked or not. Looks the same as ArtCraft's
+/// segmented control.
+pub fn choice_cells<T: PartialEq + Copy>(ui: &mut Ui, label: &str, help: &str, value: &mut T, options: &[(T, Cell<'_>)]) -> bool {
+    let inner = ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::RadioGroup).accessibility_label(label), |ui| {
+        ui.horizontal(|ui| cells_as(ui, value, options, 0.0, egui::accesskit::Role::RadioButton)).inner
+    });
+    if !help.is_empty() {
+        let help = help.to_string();
+        ui.ctx().accesskit_node_builder(inner.response.id, |node| node.set_description(help));
+    }
+    inner.inner
+}
+
+fn cells_as<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], height: f32, role: egui::accesskit::Role) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let height = if height > 0.0 { height } else { theme::control_h(ui) };
+    let mut changed = false;
+    let mut rects = Vec::with_capacity(options.len());
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (opt, cell) in options {
+            let on = *value == *opt;
+            let label = button_label(ui, cell.label);
+            let count = cell.count.map(|n| hud_galley(ui, &n.to_string(), t.muted));
+            let content = label.size().x + count.as_ref().map_or(0.0, |g| g.size().x + 8.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(content + 24.0, height), Sense::click());
+            let (fill, ink) = match (on, resp.hovered()) {
+                (true, _) => (t.segment_selected, t.ink_strong),
+                (false, true) => (t.hover, t.ink_strong),
+                (false, false) => (t.sunken, t.muted),
+            };
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
+            if on {
+                ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
+            }
+            let text_rect = Rect::from_center_size(rect.center(), vec2(content, rect.height()));
+            let label_w = label.size().x;
+            paint_left(ui, text_rect, label, ink);
+            if let Some(g) = count {
+                paint_left(ui, text_rect.with_min_x(text_rect.left() + label_w + 8.0), g, t.muted);
+            }
+            paint_focus(ui, &resp, &t);
+            let name = match cell.count {
+                Some(n) => format!("{} {n}", cell.label),
+                None => cell.label.to_string(),
+            };
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
+            ui.ctx().accesskit_node_builder(resp.id, |node| {
+                node.set_role(role);
+                if role == egui::accesskit::Role::RadioButton {
+                    node.clear_selected();
+                    node.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+                }
+            });
+            let resp = if cell.tip.is_empty() { resp } else { resp.on_hover_text(cell.tip) };
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+                *value = *opt;
+                changed = true;
+            }
+            rects.push(rect);
+        }
+    });
+    if let (Some(first), Some(last)) = (rects.first(), rects.last()) {
+        let p = ui.painter();
+        p.rect_stroke(first.union(*last), CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+        for r in rects.iter().skip(1) {
+            p.vline(r.left(), first.top()..=first.bottom(), t.hairline());
+        }
+    }
+    changed
+}
+
+/// Symbols drawn with the painter, so no font needs them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Pause,
+    Play,
+    Close,
+    Pin,
+    PinFilled,
+}
+
+/// Paints `glyph` centred in `rect`.
+pub fn paint_glyph(p: &egui::Painter, rect: Rect, glyph: Glyph, color: Color32) {
+    let m = rect.center();
+    match glyph {
+        Glyph::Pause => {
+            for dx in [-3.0, 3.0] {
+                p.rect_filled(Rect::from_center_size(m + vec2(dx, 0.0), vec2(2.5, 10.0)), CornerRadius::ZERO, color);
+            }
+        }
+        Glyph::Play => {
+            p.add(egui::Shape::convex_polygon(vec![m + vec2(-3.5, -5.5), m + vec2(5.0, 0.0), m + vec2(-3.5, 5.5)], color, Stroke::NONE));
+        }
+        Glyph::Close => {
+            let s = 4.5;
+            p.line_segment([m + vec2(-s, -s), m + vec2(s, s)], Stroke::new(1.5, color));
+            p.line_segment([m + vec2(-s, s), m + vec2(s, -s)], Stroke::new(1.5, color));
+        }
+        Glyph::Pin | Glyph::PinFilled => {
+            // Tabler's MIT-licensed pin, at its 24-unit geometry scaled to 16 px.
+            let scale = 16.0 / 24.0;
+            let point = |x: f32, y: f32| m + vec2(x - 12.0, y - 12.0) * scale;
+            let stroke = Stroke::new(2.0 * scale, color);
+            let head = vec![
+                point(15.0, 4.5),
+                point(11.0, 8.5),
+                point(7.0, 10.0),
+                point(5.5, 11.5),
+                point(12.5, 18.5),
+                point(14.0, 17.0),
+                point(15.5, 13.0),
+                point(19.5, 9.0),
+            ];
+            if glyph == Glyph::PinFilled {
+                // Pinned is shown by shape, not only colour: the head is solid.
+                p.add(egui::Shape::convex_polygon(vec![head[0], head[1], head[6], head[7]], color, Stroke::NONE));
+                p.add(egui::Shape::convex_polygon(head[1..7].to_vec(), color, Stroke::NONE));
+            }
+            for path in [head, vec![point(9.0, 15.0), point(4.5, 19.5)], vec![point(14.5, 4.0), point(20.0, 9.5)]] {
+                for &c in &path {
+                    p.circle_filled(c, stroke.width / 2.0, color);
+                }
+                p.add(egui::Shape::line(path, stroke));
+            }
+        }
+    }
+}
+
+/// What an icon square shows.
+pub enum Mark<'a> {
+    /// An icon from `assets/ui-icons` by name.
+    Named(&'a str),
+    /// A painter-drawn symbol.
+    Drawn(Glyph),
+}
+
+/// How an icon square is filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// The raised control fill.
+    Raised,
+    /// The open page or panel: white with the blue rule.
+    Selected,
+}
+
+/// One icon square, `size` on each side, with a 16 px mark. While `busy` it shows a spinner and
+/// takes no clicks. The caller names it with [`name_button`].
+pub fn square(ui: &mut Ui, mark: Mark<'_>, tone: Tone, busy: bool, size: f32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(size), if busy { Sense::hover() } else { Sense::click() });
+    let hovered = resp.hovered() && !busy;
+    let (fill, ink) = match (tone, hovered) {
+        (Tone::Raised, true) => (t.hover, t.ink_strong),
+        (Tone::Raised, false) => (t.control, t.muted),
+        (Tone::Selected, _) => (t.segment_selected, t.ink_strong),
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::ZERO, fill);
+    p.rect_stroke(rect, CornerRadius::ZERO, t.hairline(), egui::StrokeKind::Inside);
+    if tone == Tone::Selected {
+        p.rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
+    }
+    let middle = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
+    if busy {
+        egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, middle);
+    } else {
+        match mark {
+            Mark::Named(name) => {
+                if let Some(icon) = crate::icons::glyph(name) {
+                    egui::Image::new(icon).tint(ink).paint_at(ui, middle);
+                }
+            }
+            Mark::Drawn(glyph) => paint_glyph(p, rect, glyph, ink),
+        }
+    }
+    paint_focus(ui, &resp, &t);
+    if busy { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
+}
+
+/// Names an icon-only button for screen readers and gives it the same hover text.
+pub fn name_button(ui: &Ui, resp: Response, name: &str) -> Response {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    resp.on_hover_text(name)
+}
+
+/// A toolbar icon square, read out as `name`.
+pub fn icon_button(ui: &mut Ui, glyph: &str, name: &str) -> Response {
+    let size = toolbar_h(ui);
+    let resp = square(ui, Mark::Named(glyph), Tone::Raised, false, size);
+    name_button(ui, resp, name)
+}
+
+/// The height of every toolbar control.
+pub fn toolbar_h(ui: &Ui) -> f32 {
+    theme::sized(ui, 36.0)
+}
+
+/// The refresh square: a spinner while `busy`.
+pub fn refresh_button(ui: &mut Ui, name: &str, busy: bool) -> Response {
+    let size = toolbar_h(ui);
+    let resp = square(ui, Mark::Named("refresh-cw"), Tone::Raised, busy, size);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy && ui.is_enabled(), name));
+    resp.on_hover_text(name)
+}
+
+/// The View square, showing the icon of the view shown now. Read as "View", with the current view
+/// as its value; the hover text names the view a click moves to.
+pub fn view_button(ui: &mut Ui, glyph: &str, current: &str, next: &str) -> Response {
+    let size = toolbar_h(ui);
+    let resp = square(ui, Mark::Named(glyph), Tone::Raised, false, size);
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "View");
+        info.current_text_value = Some(current.to_string());
+        info
+    });
+    resp.on_hover_text(format!("{current} → {next}"))
+}
+
+/// Makes the dropdowns drawn in `ui` toolbar controls: the sunken fill, the hairline and the
+/// toolbar height. Call it inside a `ui.scope`.
+pub fn dropdown_style(ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let h = toolbar_h(ui);
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = t.sunken;
+    widgets.inactive.bg_fill = t.sunken;
+    (widgets.inactive.bg_stroke, widgets.hovered.bg_stroke, widgets.open.bg_stroke) = (t.hairline(), t.hairline(), t.hairline());
+    ui.spacing_mut().interact_size.y = h;
+}
+
+/// An outlined pin square: a solid head and blue outline while pinned (shape, not only colour).
+pub fn pin_button(ui: &mut Ui, pinned: bool, name: &str, size: f32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    if hovered {
+        p.rect_filled(rect, CornerRadius::ZERO, t.invert_bg);
+    } else {
+        p.rect_filled(rect, CornerRadius::ZERO, t.table_action);
+        let border = if pinned { Stroke::new(1.0, t.accent) } else { Stroke::new(1.0, t.table_action_border) };
+        p.rect_stroke(rect, CornerRadius::ZERO, border, egui::StrokeKind::Inside);
+    }
+    let c = if hovered {
+        t.invert_fg
+    } else if pinned {
+        t.accent_ink
+    } else {
+        t.muted
+    };
+    paint_glyph(p, rect, if pinned { Glyph::PinFilled } else { Glyph::Pin }, c);
+    paint_focus(ui, &resp, &t);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, pinned, name));
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_toggled(if pinned { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+    });
+    resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// An app menu's width, row height, text inset and the room above and below its rows.
+const MENU_W: f32 = 250.0;
+const MENU_ROW_H: f32 = 38.0;
+const MENU_TEXT_X: f32 = 20.0;
+const MENU_PAD_Y: f32 = 8.0;
+
+/// The rule between groups in an app menu.
+pub fn menu_separator(ui: &mut Ui) {
+    ui.add(egui::Separator::default().horizontal().spacing(2.0 * MENU_PAD_Y));
+}
+
+/// A row in an app menu, read as a menu item; `danger` draws it red.
+pub fn menu_item(ui: &mut Ui, label: &str, danger: bool) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let text = egui::RichText::new(label).size(theme::BODY_SIZE).color(if danger { t.bad } else { t.ink });
+    let resp = ui.add(egui::Button::new(text).frame_when_inactive(false).min_size(vec2(ui.available_width(), ui.spacing().interact_size.y)));
+    ui.ctx().accesskit_node_builder(resp.id, |node| node.set_role(egui::accesskit::Role::MenuItem));
+    paint_focus(ui, &resp, &t);
+    resp
+}
+
+/// A white table-action square with a named icon.
+fn square_outline(ui: &mut Ui, glyph: &str, size: f32, t: &Tokens) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    let (fill, border, ink) = if resp.hovered() { (t.hover, t.hover_border, t.ink_strong) } else { (t.table_action, t.table_action_border, t.muted) };
+    ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    if let Some(icon) = crate::icons::glyph(glyph) {
+        egui::Image::new(icon).tint(ink).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
+    }
+    paint_focus(ui, &resp, t);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The "…" square that opens an app's menu, read out as "More actions for {app}".
+pub fn menu_square(ui: &mut Ui, app_name: &str, size: f32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let resp = square_outline(ui, "ellipsis", size, &t);
+    let name = format!("More actions for {app_name}");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    resp.on_hover_text(name)
+}
+
+/// [`menu_popup`] with its own popup id, so the caller can tell whether it is open.
+pub fn menu_popup_id<R>(button: &Response, id: egui::Id, add_contents: impl FnOnce(&mut Ui) -> R) {
+    menu_popup_with(egui::Popup::menu(button).id(id), button, add_contents);
+}
+
+fn menu_popup_with<R>(popup: egui::Popup<'_>, button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let ctx = &button.ctx;
+    let t = Tokens::get(ctx);
+    let frame = egui::Frame::popup(&ctx.global_style())
+        .fill(t.popover)
+        .stroke(Stroke::new(1.0, t.line_strong))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(egui::Margin::symmetric(0, MENU_PAD_Y as i8));
+    popup.align(egui::RectAlign::BOTTOM_END).gap(4.0).frame(frame).show(|ui| {
+        ui.set_min_width(MENU_W.min((ui.ctx().content_rect().width() - 16.0).max(1.0)));
+        crate::a11y::region(ui, egui::accesskit::Role::Menu, "Actions");
+        let row = theme::row_h(ui, MENU_ROW_H);
+        let s = ui.style_mut();
+        s.spacing.interact_size.y = row;
+        s.spacing.item_spacing.y = 0.0;
+        s.spacing.button_padding = vec2(MENU_TEXT_X, 0.0);
+        for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.hovered, &mut s.visuals.widgets.active] {
+            w.corner_radius = CornerRadius::ZERO;
+            w.expansion = 0.0;
+            w.bg_stroke = Stroke::NONE;
+        }
+        s.visuals.widgets.hovered.weak_bg_fill = t.menu_item_hover;
+        s.visuals.widgets.hovered.bg_fill = t.menu_item_hover;
+        add_contents(ui)
+    });
+}
+
+/// One logo link in the footer.
+pub struct IconLink<'a> {
+    pub name: &'a str,
+    pub label: &'a str,
+    pub url: &'a str,
+}
+
+/// A row of logo links. Each is read as a link with its label.
+pub fn icon_links(ui: &mut Ui, size: f32, links: &[IconLink<'_>]) -> Option<String> {
+    let mut opened = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::ICON_LINK_GAP;
+        for link in links {
+            let Some(icon) = crate::icons::social(link.name) else { continue };
+            let t = Tokens::get(ui.ctx());
+            let pad = theme::ICON_LINK_PAD;
+            let (rect, resp) = ui.allocate_exact_size(vec2(size + 2.0 * pad, size + 2.0 * pad), Sense::click());
+            let color = if resp.hovered() { t.ink_strong } else { t.faint };
+            egui::Image::new(icon).tint(color).paint_at(ui, rect.shrink(pad));
+            paint_focus(ui, &resp, &t);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, link.label));
+            ui.ctx().accesskit_node_builder(resp.id, |node| node.set_role(egui::accesskit::Role::Link));
+            if resp.on_hover_text(link.label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                opened = Some(link.url.to_string());
+            }
+        }
+    });
+    opened
+}
+
+/// An app's name with its "Craft" ending in the app's colour ("Scan" in ink, "Craft" in colour).
+/// A name without that ending is drawn in ink.
+pub fn wordmark_text(ui: &Ui, name: &str, colour: Color32, size: f32) -> egui::text::LayoutJob {
+    let t = Tokens::get(ui.ctx());
+    let (prefix, craft) = name.strip_suffix("Craft").map_or((name, ""), |p| (p, "Craft"));
+    let mut job = egui::text::LayoutJob::default();
+    let format = |color| egui::TextFormat {
+        font_id: egui::FontId::new(size, if size >= 17.0 { theme::bold() } else { theme::semibold() }),
+        color,
+        ..Default::default()
+    };
+    job.append(prefix, 0.0, format(t.ink_strong));
+    job.append(craft, 0.0, format(colour));
+    job
+}
+
+/// [`wordmark_text`] as a label.
+pub fn wordmark(ui: &mut Ui, name: &str, colour: Color32, size: f32) -> Response {
+    ui.add(egui::Label::new(wordmark_text(ui, name, colour, size)).selectable(false))
+}
+
+/// A slim square progress bar with a caption above it, read as a progress bar with its value.
+pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, width: f32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, theme::control_h(ui)), Sense::hover());
+    let p = ui.painter();
+    let bar = Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 4.0), vec2(width, 4.0));
+    p.rect_filled(bar, CornerRadius::ZERO, t.line);
+    if let Some(f) = fraction {
+        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f.clamp(0.0, 1.0), bar.height())), CornerRadius::ZERO, t.accent);
+    }
+    p.text(egui::pos2(rect.left(), rect.top() + 9.0), egui::Align2::LEFT_CENTER, caption, egui::FontId::new(12.0, theme::medium()), t.muted);
+    let label = caption.to_string();
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_role(egui::accesskit::Role::ProgressIndicator);
+        node.set_label(label);
+        if let Some(f) = fraction {
+            node.set_min_numeric_value(0.0);
+            node.set_max_numeric_value(100.0);
+            node.set_numeric_value(f64::from((f * 100.0).round()));
+        }
+    });
+    resp
+}
+
+/// The switch track's size: ArtCraft's square 40 × 24 track with a 20 × 20 knob.
+pub const SWITCH_TRACK: egui::Vec2 = vec2(40.0, 24.0);
+
+/// A row that is one switch: the title and help at the left, the track at the right. The whole row
+/// is one target, read as a switch named after its title, on or off, with the help as its
+/// description. The knob's side shows the state as well as the colour (1.4.1).
+pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, help: &str) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let width = ui.available_width();
+    let text_w = (width - SWITCH_TRACK.x - 24.0).max(80.0);
+    let title_g = ui.painter().layout(title.to_owned(), egui::FontId::new(14.0, theme::semibold()), t.ink_strong, text_w);
+    let help_g = (!help.is_empty()).then(|| ui.painter().layout(help.to_owned(), egui::FontId::new(12.0, theme::medium()), t.muted, text_w));
+    let text_h = title_g.size().y + help_g.as_ref().map_or(0.0, |g| 3.0 + g.size().y);
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, (text_h + 24.0).max(62.0)), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let state = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), state, title));
+    if !help.is_empty() {
+        let help = help.to_string();
+        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_description(help));
+    }
+    let top = rect.center().y - text_h / 2.0;
+    let p = ui.painter();
+    let title_h = title_g.size().y;
+    p.galley(egui::pos2(rect.left(), top), title_g, t.ink_strong);
+    if let Some(g) = help_g {
+        p.galley(egui::pos2(rect.left(), top + title_h + 3.0), g, t.muted);
+    }
+    let track = Rect::from_min_size(egui::pos2(rect.right() - SWITCH_TRACK.x, rect.center().y - SWITCH_TRACK.y / 2.0), SWITCH_TRACK);
+    let travel = ui.ctx().animate_bool_responsive(resp.id, state);
+    p.rect_filled(track, CornerRadius::ZERO, if state { t.toggle_track_on } else { t.toggle_track_off });
+    if resp.hovered() {
+        p.rect_stroke(track, CornerRadius::ZERO, Stroke::new(1.0, t.hover_border), egui::StrokeKind::Inside);
+    }
+    let knob_side = SWITCH_TRACK.y - 4.0;
+    let x = egui::lerp(track.left() + 2.0..=track.right() - 2.0 - knob_side, travel);
+    let knob = Rect::from_min_size(egui::pos2(x, track.top() + 2.0), vec2(knob_side, knob_side));
+    p.rect_filled(knob, CornerRadius::ZERO, t.toggle_knob);
+    if !t.dark && !state {
+        p.rect_stroke(knob, CornerRadius::ZERO, Stroke::new(1.0, t.muted), egui::StrokeKind::Inside);
+    }
+    if resp.gained_focus() {
+        resp.scroll_to_me(None);
+    }
+    if resp.has_focus() {
+        paint_focus_ring(ui, track, &t);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

@@ -1,15 +1,28 @@
-//! Settings: General, Updates, Appearance, Storage, Advanced and About, as tabs.
+//! Settings, laid out as ArtCraft Launcher's Settings (MIT OR Apache-2.0, see ATTRIBUTION.md):
+//! the sections in a column at the left, the chosen section's cards of rows in the middle, and the
+//! cards about it at the right (under the rows in a narrower window; the sections above them in a
+//! narrow one).
+//!
+//! Accessibility changes from ArtCraft's look: a visible "Settings" heading beside the Done arrow,
+//! so the page has a name and a heading to find it by (2.4.6); the sections are tabs in a tab list
+//! and their content a tab panel.
 
 use egui::accesskit::Role;
-use egui::{Ui, UiBuilder};
+use egui::{RichText, Ui, UiBuilder, vec2};
 
 use blindcraft_core::catalog;
 use blindcraft_core::release::human_size;
 use blindcraft_native::{paths, system};
 
 use crate::a11y;
-use crate::app::{Dialog, LauncherApp, Screen};
-use crate::settings::{Channel, CheckEvery, Density, Mode, MAX_ZOOM, MIN_ZOOM};
+use crate::app::{FocusTarget, LauncherApp, Screen};
+use crate::settings::{Channel, CheckEvery};
+use crate::settings_parts::{
+    context_card, disk_bar, divider, fact, folder, group_heading, location_row, note, open_button, picker, rows_card, setting_row, strong_line,
+    switch_row,
+};
+use crate::theme::{self, Tokens};
+use crate::widgets::{self, Cell, Kind};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -18,12 +31,12 @@ pub enum Section {
     Updates,
     Appearance,
     Storage,
+    Fonts,
     Advanced,
-    About,
 }
 
 impl Section {
-    const ALL: [Self; 6] = [Self::General, Self::Updates, Self::Appearance, Self::Storage, Self::Advanced, Self::About];
+    const ALL: [Self; 6] = [Self::General, Self::Updates, Self::Appearance, Self::Storage, Self::Fonts, Self::Advanced];
 
     fn label(self) -> &'static str {
         match self {
@@ -31,321 +44,859 @@ impl Section {
             Self::Updates => "Updates",
             Self::Appearance => "Appearance",
             Self::Storage => "Storage",
+            Self::Fonts => "Fonts",
             Self::Advanced => "Advanced",
-            Self::About => "About",
         }
     }
 }
 
+fn cell(label: &str) -> Cell<'_> {
+    Cell { label, tip: "", count: None }
+}
+
+/// The program's own folder, for "Runtime & folders".
+fn program_folder() -> String {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.display().to_string())).unwrap_or_else(|| "Unknown".into())
+}
+
 impl LauncherApp {
     pub(crate) fn settings_page(&mut self, ui: &mut Ui, section: Section) {
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
+        let t = Tokens::get(ui.ctx());
+        // The Done arrow and the page's heading.
+        ui.horizontal(|ui| {
+            let size = 36.0;
+            let (rect, done) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
+            if done.hovered() {
+                ui.painter().rect_filled(rect, 0.0, t.hover);
+            }
+            if let Some(source) = crate::icons::glyph("arrow-right") {
+                egui::Image::new(source)
+                    .rotate(std::f32::consts::PI, vec2(0.5, 0.5))
+                    .tint(t.ink)
+                    .paint_at(ui, egui::Rect::from_center_size(rect.center(), vec2(18.0, 18.0)));
+            }
+            widgets::paint_focus(ui, &done, &t);
+            done.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Done"));
+            let done = done.on_hover_text("Done (Esc)").on_hover_cursor(egui::CursorIcon::PointingHand);
+            self.take_focus(&FocusTarget::Named("settings-done".into()), &done);
+            ui.add_space(4.0);
             a11y::heading(ui, "Settings", 2);
-            if a11y::button(ui, "Done", "Closes settings. Esc does the same.").clicked()
-                || (ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.dialog.is_none())
-            {
+            if done.clicked() || (ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.dialog.is_none() && !egui::Popup::is_any_open(ui.ctx())) {
                 self.screen = Screen::Catalog;
-                self.focus = Some(crate::app::FocusTarget::Named("Settings".into()));
+                self.focus = Some(FocusTarget::Named("Settings".into()));
                 self.set_status("Settings closed.");
             }
         });
+        ui.add_space(10.0);
+        let avail = ui.available_width();
+        let height = (ui.available_height() - 12.0).max(80.0);
+        if avail >= 640.0 {
+            let (gap, sidebar, aside) = if avail >= 1160.0 {
+                (46.0, 240.0, Some(300.0))
+            } else if avail >= 1040.0 {
+                (28.0, 200.0, Some(260.0))
+            } else {
+                (24.0, 188.0, None)
+            };
+            let center = match aside {
+                Some(aside) => (avail - sidebar - aside - 2.0 * gap).max(260.0),
+                None => (avail - sidebar - gap).max(240.0),
+            };
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.vertical(|ui| {
+                    // The columns' gap is for the columns only, not for what is inside them.
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.set_width(sidebar);
+                    self.settings_nav(ui, section, true);
+                });
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.set_width(center);
+                    egui::ScrollArea::vertical().id_salt(("settings-section", section.label())).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.settings_panel(ui, section, aside.is_none());
+                    });
+                });
+                if aside.is_some() {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.set_width(aside.unwrap_or(260.0));
+                        egui::ScrollArea::vertical().id_salt(("settings-cards", section.label())).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.section_cards(ui, section);
+                        });
+                    });
+                }
+            });
+        } else {
+            self.settings_nav(ui, section, false);
+            ui.add_space(12.0);
+            egui::ScrollArea::vertical().id_salt(("settings-section", section.label())).max_height((ui.available_height() - 12.0).max(80.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.settings_panel(ui, section, true);
+            });
+        }
+    }
+
+    /// The sections, as a tab list: a column of square cells (a wrapped row where narrow), the
+    /// chosen one in the selected fill with the accent rule under it.
+    fn settings_nav(&mut self, ui: &mut Ui, section: Section, column: bool) {
+        let t = Tokens::get(ui.ctx());
         ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Settings sections"), |ui| {
-            ui.horizontal_wrapped(|ui| {
+            let mut draw = |ui: &mut Ui, s: Section, size: egui::Vec2| {
+                let active = s == section;
+                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                let fill = if active {
+                    t.segment_selected
+                } else if response.hovered() {
+                    t.hover
+                } else {
+                    t.sunken
+                };
+                ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+                let (pos, align) =
+                    if column { (rect.left_center() + vec2(18.0, 0.0), egui::Align2::LEFT_CENTER) } else { (rect.center(), egui::Align2::CENTER_CENTER) };
+                ui.painter().text(pos, align, s.label(), egui::FontId::new(14.0, theme::medium()), if active { t.ink_strong } else { t.muted });
+                if active {
+                    ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
+                }
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, s.label()));
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(Role::Tab));
+                widgets::paint_focus(ui, &response, &t);
+                self.take_focus(&FocusTarget::Named(format!("settings-tab:{}", s.label())), &response);
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
+                    self.screen = Screen::Settings(s);
+                    self.set_status(format!("Settings. {}.", s.label()));
+                }
+            };
+            if column {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for s in Section::ALL {
-                    if a11y::tab(ui, s.label(), s == section).clicked() && s != section {
-                        self.screen = Screen::Settings(s);
-                        self.set_status(format!("Settings. {}.", s.label()));
+                    draw(ui, s, vec2(ui.available_width(), 42.0));
+                }
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    for s in Section::ALL {
+                        let w = ui.painter().layout_no_wrap(s.label().to_owned(), egui::FontId::new(14.0, theme::medium()), t.ink).size().x + 24.0;
+                        draw(ui, s, vec2(w, 36.0));
+                    }
+                });
+            }
+        });
+    }
+
+    /// The chosen section's rows, as the tab panel, with its cards under them when `cards_below`.
+    fn settings_panel(&mut self, ui: &mut Ui, section: Section, cards_below: bool) {
+        ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabPanel).accessibility_label(section.label()), |ui| {
+            a11y::heading(ui, section.label(), 3);
+            ui.add_space(10.0);
+            match section {
+                Section::General => self.general_body(ui),
+                Section::Updates => self.updates_body(ui),
+                Section::Appearance => self.appearance_body(ui),
+                Section::Storage => self.storage_body(ui),
+                Section::Fonts => self.fonts_settings(ui),
+                Section::Advanced => self.advanced_body(ui),
+            }
+            if cards_below {
+                ui.add_space(12.0);
+                self.section_cards(ui, section);
+            }
+            ui.add_space(14.0);
+        });
+    }
+
+    /// The cards about a section: its own, or the launcher's card.
+    fn section_cards(&mut self, ui: &mut Ui, section: Section) {
+        let shown = match section {
+            Section::General => {
+                self.runtime_card(ui);
+                true
+            }
+            Section::Updates => self.whats_new_card(ui),
+            Section::Appearance => {
+                self.live_preview(ui);
+                true
+            }
+            Section::Storage => {
+                self.disk_card(ui);
+                true
+            }
+            Section::Fonts => {
+                self.shared_fonts_card(ui);
+                true
+            }
+            Section::Advanced => {
+                self.diagnostics_card(ui);
+                true
+            }
+        };
+        if !shown {
+            self.launcher_card(ui);
+        }
+    }
+
+    /// The launcher's own card: its version, the system, its page, and Quit.
+    fn launcher_card(&mut self, ui: &mut Ui) {
+        let mut quit = false;
+        context_card(ui, catalog::LAUNCHER_NAME, |ui| {
+            fact(ui, "Version", env!("CARGO_PKG_VERSION"));
+            fact(ui, "System", &format!("{} {}", std::env::consts::OS, std::env::consts::ARCH));
+            ui.add_space(10.0);
+            let w = ui.available_width();
+            if widgets::labelled_button(ui, "BlindCraft Launcher on GitHub", "BlindCraft Launcher on GitHub (opens your browser)", Kind::Secondary, w).clicked() {
+                self.open_target(&format!("https://github.com/{}", catalog::LAUNCHER_REPO));
+            }
+            ui.add_space(6.0);
+            quit = widgets::labelled_button(ui, "Quit BlindCraft Launcher", "Quit BlindCraft Launcher, even when it keeps running in the tray", Kind::Secondary, w).clicked();
+        });
+        if quit {
+            let ctx = ui.ctx().clone();
+            self.quit(&ctx);
+        }
+    }
+
+    // ---- General ----------------------------------------------------------------------------
+
+    fn general_body(&mut self, ui: &mut Ui) {
+        rows_card(ui, |ui| {
+            if self.hooks.has_tray {
+                let mut keep = self.settings.keep_in_tray;
+                if switch_row(ui, &mut keep, "Keep running in the tray", "When you close the window. Open or quit it from the tray icon.", false).changed() {
+                    self.settings.keep_in_tray = keep;
+                    self.save_settings();
+                    self.set_status(if keep { "The launcher keeps running in the tray." } else { "Closing the window quits the launcher." });
+                }
+            }
+            let mut login = system::starts_at_login();
+            if switch_row(ui, &mut login, "Start at login", "Opens BlindCraft Launcher when you sign in.", true).changed() {
+                match system::set_start_at_login(login) {
+                    Ok(()) => {
+                        self.settings.start_at_login = login;
+                        self.save_settings();
+                        self.set_status(if login { "BlindCraft Launcher will start at login." } else { "BlindCraft Launcher won't start at login." });
+                    }
+                    Err(e) => self.set_status(format!("Start at login could not be changed: {e}")),
+                }
+            }
+        });
+        group_heading(ui, "Community");
+        rows_card(ui, |ui| {
+            setting_row(ui, "The BlindCraft Team on GitHub", "Our apps, their code, and where to report a problem.", true, |ui, _| {
+                if widgets::labelled_button(ui, "Open GitHub", "Open the BlindCraft Team on GitHub", Kind::Secondary, 0.0).clicked() {
+                    self.open_target(catalog::ORG_URL);
+                }
+            });
+        });
+    }
+
+    /// The card beside General: how the launcher runs, and its folders.
+    fn runtime_card(&mut self, ui: &mut Ui) {
+        let (mut config, mut logs) = (false, false);
+        let tray = self.hooks.has_tray;
+        let login = system::starts_at_login();
+        context_card(ui, "Runtime & folders", |ui| {
+            fact(ui, "Tray status", if tray { "Active" } else { "Not available on this desktop" });
+            fact(ui, "Start at login", if login { "On" } else { "Off" });
+            ui.separator();
+            folder(ui, "Program folder", &program_folder());
+            ui.add_space(6.0);
+            folder(ui, "Settings & logs", &paths::data_dir().display().to_string());
+            ui.separator();
+            ui.horizontal(|ui| {
+                let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+                config = widgets::labelled_button(ui, "Open settings", "Open the settings folder", Kind::Secondary, w).clicked();
+                logs = widgets::labelled_button(ui, "Open logs", "Open the log folder", Kind::Secondary, w).clicked();
+            });
+        });
+        if config {
+            self.open_target(&paths::data_dir().to_string_lossy());
+        }
+        if logs {
+            self.open_target(&paths::logs_dir().to_string_lossy());
+        }
+    }
+
+    // ---- Updates ----------------------------------------------------------------------------
+
+    fn updates_body(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.ensure_launcher_releases(&ctx);
+        rows_card(ui, |ui| {
+            setting_row(ui, "Check for updates", "How often the launcher asks GitHub for new versions while it's open.", false, |ui, label| {
+                let mut every = self.settings.check_every;
+                picker(ui, "settings-check-every", every.label(), 172.0, label, |ui| {
+                    for e in CheckEvery::ALL {
+                        ui.selectable_value(&mut every, e, e.label());
+                    }
+                });
+                if every != self.settings.check_every {
+                    self.settings.check_every = every;
+                    self.save_settings();
+                    self.set_status(format!("Check for updates: {}.", every.label().to_lowercase()));
+                }
+            });
+            let mut auto = self.settings.auto_install;
+            if switch_row(ui, &mut auto, "Install updates automatically", "Downloads and installs app updates after each check.", false).changed() {
+                self.settings.auto_install = auto;
+                self.save_settings();
+            }
+            let mut notify = self.settings.notify;
+            if switch_row(ui, &mut notify, "Notify me when an update is ready", "Shows a desktop notification when an installed app has an update.", false).changed() {
+                self.settings.notify = notify;
+                self.save_settings();
+            }
+            setting_row(ui, "Simultaneous downloads", "Downloads running together share your connection, so each one is slower.", true, |ui, label| {
+                let mut n = self.settings.simultaneous_downloads;
+                let shown = if n == 0 { "No limit".to_string() } else { n.to_string() };
+                picker(ui, "settings-downloads", &shown, 172.0, label, |ui| {
+                    for k in 1..=4u8 {
+                        ui.selectable_value(&mut n, k, k.to_string());
+                    }
+                    ui.selectable_value(&mut n, 0, "No limit");
+                });
+                if n != self.settings.simultaneous_downloads {
+                    self.settings.simultaneous_downloads = n;
+                    self.save_settings();
+                }
+            });
+        });
+
+        group_heading(ui, "Release channel");
+        let apps: Vec<(String, String)> = self.catalog.apps.iter().map(|a| (a.app.id.clone(), a.app.name.clone())).collect();
+        let mut recheck = false;
+        rows_card(ui, |ui| {
+            let help = "Beta offers pre-releases too, installed over the stable copy. Each app can follow its own channel.";
+            setting_row(ui, "Default channel", help, apps.is_empty(), |ui, _| {
+                let mut channel = self.settings.channel;
+                let options = [(Channel::Stable, cell("Stable")), (Channel::Beta, cell("Beta"))];
+                if widgets::choice_cells(ui, "Default channel", help, &mut channel, &options) {
+                    self.settings.channel = channel;
+                    self.save_settings();
+                    recheck = true;
+                }
+            });
+            for (i, (id, name)) in apps.iter().enumerate() {
+                let own = self.settings.app_channels.contains_key(id);
+                let help = if own { "Its own channel." } else { "Follows the default channel." };
+                setting_row(ui, name, help, i + 1 == apps.len(), |ui, _| {
+                    let mut ch = self.settings.channel_of(id);
+                    let options = [(Channel::Stable, cell("Stable")), (Channel::Beta, cell("Beta"))];
+                    if widgets::choice_cells(ui, &format!("{name} channel"), help, &mut ch, &options) {
+                        if ch == self.settings.channel {
+                            self.settings.app_channels.remove(id);
+                        } else {
+                            self.settings.app_channels.insert(id.clone(), ch);
+                        }
+                        self.save_settings();
+                        recheck = true;
+                    }
+                });
+            }
+        });
+        if recheck {
+            self.start_check(&ctx, false);
+        }
+
+        group_heading(ui, "Launcher");
+        rows_card(ui, |ui| {
+            let name = format!("{} {}", catalog::LAUNCHER_NAME, env!("CARGO_PKG_VERSION"));
+            let status = if self.checking {
+                "Checking for updates…".to_string()
+            } else if let Some(r) = &self.launcher_update {
+                format!("Version {} is available.", r.version_text())
+            } else {
+                match self.settings.last_check {
+                    Some(at) => format!("Up to date · checked {}", crate::app::ago_text(at, chrono::Local::now().timestamp())),
+                    None => "Not checked yet.".to_string(),
+                }
+            };
+            setting_row(ui, &name, &status, true, |ui, _| {
+                let busy = self.checking;
+                if ui.add_enabled_ui(!busy, |ui| widgets::labelled_button(ui, "Check now", "Check now for app and launcher updates", Kind::Secondary, 0.0)).inner.clicked() {
+                    self.check_now(&ctx);
+                }
+            });
+        });
+    }
+
+    /// Asks GitHub once for the launcher's own releases, for the What's new card.
+    fn ensure_launcher_releases(&mut self, ctx: &egui::Context) {
+        let key = catalog::LAUNCHER_REPO_NAME.to_string();
+        if self.releases.contains_key(&key) {
+            return;
+        }
+        self.releases.insert(key.clone(), Err("Loading…".to_string()));
+        let (client, tx, ctx) = (self.client.clone(), self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = blindcraft_native::github::launcher_releases(&client).map_err(|e| e.to_string());
+            let _ = tx.send(crate::app::Msg::Releases { id: key, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// The running version's release: its date, channel and notes, and a link to the full notes.
+    /// `false`, drawing nothing, while that release isn't known, so nothing is made up.
+    fn whats_new_card(&mut self, ui: &mut Ui) -> bool {
+        let running = blindcraft_core::Version::parse(env!("CARGO_PKG_VERSION"));
+        let release = self
+            .releases
+            .get(catalog::LAUNCHER_REPO_NAME)
+            .and_then(|list| list.as_ref().ok())
+            .and_then(|list| list.iter().find(|r| r.version.is_some() && r.version == running))
+            .cloned();
+        let Some(release) = release else { return false };
+        let mut open = false;
+        context_card(ui, &format!("What's new in {}", env!("CARGO_PKG_VERSION")), |ui| {
+            let t = Tokens::get(ui.ctx());
+            let channel = if release.prerelease { "Beta" } else { "Stable" };
+            let date = crate::app::date_text(&release.published_at);
+            let line = if date.is_empty() { channel.to_string() } else { format!("Released {date} · {channel}") };
+            ui.label(RichText::new(line).size(12.0).color(t.muted));
+            if release.notes.trim().is_empty() {
+                ui.add_space(10.0);
+                note(ui, "No notes were published with this release.");
+            } else {
+                ui.add_space(12.0);
+                let base = format!("https://raw.githubusercontent.com/{}/HEAD/", catalog::LAUNCHER_REPO);
+                let (blocks, _) = crate::markdown::parse(&release.notes, &base);
+                egui::ScrollArea::vertical().id_salt("whats-new-notes").min_scrolled_height(300.0).max_height(300.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    crate::markdown::show(ui, &blocks, 4);
+                });
+            }
+            ui.add_space(14.0);
+            let w = ui.available_width();
+            open = widgets::labelled_button(ui, "Full release notes", "Full release notes on GitHub", Kind::Secondary, w).clicked();
+        });
+        if open {
+            self.open_target(&release.page_url);
+        }
+        true
+    }
+
+    // ---- Storage ----------------------------------------------------------------------------
+
+    /// Where new apps go when no folder is chosen, on this system.
+    fn apps_folder(&self) -> std::path::PathBuf {
+        match self.os {
+            Some(blindcraft_core::Os::Windows) => paths::windows_programs_dir(),
+            Some(blindcraft_core::Os::MacOs) => paths::user_applications_dir(),
+            _ => paths::linux_apps_dir(),
+        }
+    }
+
+    fn storage_body(&mut self, ui: &mut Ui) {
+        let busy = !self.jobs.is_empty() || self.moving.is_some();
+        let cache = system::folder_size(&paths::downloads_dir());
+        rows_card(ui, |ui| {
+            let help = format!("{} of paused and unfinished downloads. They are removed after a day.", human_size(cache));
+            setting_row(ui, "Downloads cache", &help, true, |ui, _| {
+                let clear = ui.add_enabled_ui(!busy && cache > 0, |ui| widgets::button(ui, "Clear cache", Kind::Secondary, 124.0)).inner;
+                if busy {
+                    let _ = clear.clone().on_disabled_hover_text("Finish or cancel downloads before clearing the cache.");
+                }
+                if clear.clicked() {
+                    match system::clear_download_cache() {
+                        Ok(size) => self.set_status(format!("Downloads cache cleared ({}).", human_size(size))),
+                        Err(e) => self.set_status(format!("The cache could not be cleared: {e}")),
                     }
                 }
             });
         });
-        ui.separator();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabPanel).accessibility_label(section.label()), |ui| {
-                ui.set_max_width(720.0);
-                match section {
-                    Section::General => self.general(ui),
-                    Section::Updates => self.updates_section(ui),
-                    Section::Appearance => self.appearance(ui),
-                    Section::Storage => self.storage(ui),
-                    Section::Advanced => self.advanced(ui),
-                    Section::About => self.about(ui),
+
+        group_heading(ui, "Storage locations");
+        let apps_folder = self.apps_folder();
+        let downloads = paths::downloads_dir();
+        let custom_apps = self.settings.install_folder.is_some();
+        let custom_cache = self.settings.download_folder.is_some();
+        let (mut open_apps, mut open_cache) = (false, false);
+        let (mut change_apps, mut default_apps, mut change_cache, mut default_cache) = (false, false, false, false);
+        let everyone_choice = matches!(self.os, Some(blindcraft_core::Os::Windows | blindcraft_core::Os::MacOs));
+        rows_card(ui, |ui| {
+            location_row(ui, "Installed apps", &apps_folder.display().to_string(), false, |ui| {
+                change_apps = widgets::labelled_button(ui, "Change", "Change the Installed apps folder", Kind::Secondary, 96.0).clicked();
+                if custom_apps {
+                    default_apps = widgets::labelled_button(ui, "Use default", "Use the default Installed apps folder", Kind::Secondary, 110.0).clicked();
+                }
+                open_apps = open_button(ui, "Installed apps", true);
+            });
+            location_row(ui, "Installer cache", &downloads.display().to_string(), !everyone_choice, |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    change_cache = widgets::labelled_button(ui, "Change", "Change the Installer cache folder", Kind::Secondary, 96.0).clicked();
+                    if custom_cache {
+                        default_cache = widgets::labelled_button(ui, "Use default", "Use the default Installer cache folder", Kind::Secondary, 110.0).clicked();
+                    }
+                });
+                open_cache = open_button(ui, "Installer cache", true);
+            });
+            if everyone_choice {
+                let mac = self.os == Some(blindcraft_core::Os::MacOs);
+                let help = if mac {
+                    "Everyone: apps go in /Applications, which may ask for an administrator password. Apps already installed stay where they are."
+                } else {
+                    "Everyone: Windows asks for an administrator's permission. An installer program asks its own question. Apps already installed stay where they are."
+                };
+                setting_row(ui, "Install new apps for", help, true, |ui, _| {
+                    let mut everyone = self.settings.install_for_everyone;
+                    let options = [(false, cell("Only me")), (true, cell("Everyone"))];
+                    if widgets::choice_cells(ui, "Install new apps for", help, &mut everyone, &options) {
+                        self.settings.install_for_everyone = everyone;
+                        paths::set_install_for_everyone(everyone);
+                        self.save_settings();
+                        self.set_status(if everyone { "New apps are installed for everyone on this computer." } else { "New apps are installed for you only." });
+                    }
+                });
+            }
+        });
+        ui.add_space(6.0);
+        note(ui, "New tar.gz and AppImage installs (zip on Windows) go into the Installed apps folder. Flatpaks, system packages and installers use the system's place. Updates stay where the app is.");
+        if change_apps
+            && let Some(picked) = rfd::FileDialog::new().set_title("Choose the folder for installed apps").set_directory(&apps_folder).pick_folder()
+        {
+            let folder = picked.display().to_string();
+            self.settings.install_folder = Some(folder.clone());
+            paths::set_install_folder(Some(picked));
+            self.save_settings();
+            self.set_status(format!("New installs go into {folder}."));
+        }
+        if default_apps {
+            self.settings.install_folder = None;
+            paths::set_install_folder(None);
+            self.save_settings();
+            self.set_status("New installs go into the default folder.");
+            self.focus = Some(FocusTarget::Named("settings-done".into()));
+        }
+        let cache_target = if change_cache {
+            rfd::FileDialog::new().set_title("Choose the folder for the installer cache").set_directory(&downloads).pick_folder().map(Some)
+        } else if default_cache {
+            Some(None)
+        } else {
+            None
+        };
+        if let Some(target) = cache_target {
+            match system::move_download_cache(target.clone()) {
+                Ok(dir) => {
+                    self.settings.download_folder = target.map(|p| p.display().to_string());
+                    self.save_settings();
+                    self.set_status(format!("Downloads now go into {}.", dir.display()));
+                }
+                Err(e) => self.set_status(format!("The downloads could not be moved: {e}")),
+            }
+        }
+        if open_apps {
+            let _ = std::fs::create_dir_all(&apps_folder);
+            self.open_target(&apps_folder.to_string_lossy());
+        }
+        if open_cache {
+            let _ = std::fs::create_dir_all(paths::downloads_dir());
+            self.open_target(&paths::downloads_dir().to_string_lossy());
+        }
+
+        self.app_sizes_section(ui);
+    }
+
+    /// Measures every installed app off the window's thread (folders can be large).
+    fn ensure_app_sizes(&mut self, ctx: &egui::Context) {
+        if self.app_sizes.is_some() || self.measuring_sizes {
+            return;
+        }
+        self.measuring_sizes = true;
+        let records: Vec<_> = self.installed.values().cloned().collect();
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let sizes = records.iter().map(|r| (r.id.clone(), blindcraft_native::storage::app_size(r))).collect();
+            blindcraft_native::log::line(format!("storage: measured {} apps in {:.1} s", records.len(), started.elapsed().as_secs_f32()));
+            let _ = tx.send(crate::app::Msg::AppSizes(sizes));
+            ctx.request_repaint();
+        });
+    }
+
+    /// "Space used by apps": the total, then each installed app with its size, largest first, and
+    /// its Move button (or why it can't be moved).
+    fn app_sizes_section(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.ensure_app_sizes(&ctx);
+        let t = Tokens::get(ui.ctx());
+        group_heading(ui, "Space used by apps");
+        let mut rows: Vec<(String, Option<u64>)> = match &self.app_sizes {
+            Some(sizes) => sizes.iter().map(|(id, size)| (id.clone(), *size)).collect(),
+            None => Vec::new(),
+        };
+        rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| self.app_name(&a.0).cmp(&self.app_name(&b.0))));
+        let mut move_app = None;
+        rows_card(ui, |ui| {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 54.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_height(54.0);
+                if self.app_sizes.is_none() {
+                    ui.add(egui::Spinner::new().size(16.0).color(t.muted));
+                    ui.label(RichText::new("Measuring…").color(t.muted));
+                } else if rows.is_empty() {
+                    ui.label(RichText::new("No apps installed yet.").color(t.muted));
+                } else {
+                    let total: u64 = rows.iter().filter_map(|(_, s)| *s).sum();
+                    strong_line(ui, &format!("{} in total", human_size(total)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{} installed", rows.len())).size(12.0).color(t.muted));
+                    });
+                }
+            });
+            for (id, size) in &rows {
+                divider(ui, ui.cursor().top());
+                let name = self.app_name(id);
+                let entry = self.entry(id).cloned();
+                let support = self.installed.get(id).map(blindcraft_native::storage::move_support);
+                let moving = self.moving.as_deref() == Some(id.as_str());
+                let reason = if self.jobs.contains_key(id) || (self.moving.is_some() && !moving) {
+                    Some("Wait until the launcher's current job has finished.")
+                } else {
+                    match &support {
+                        Some(blindcraft_native::storage::MoveSupport::No(why)) => Some(*why),
+                        _ => None,
+                    }
+                };
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_height(44.0);
+                    if let Some(entry) = &entry {
+                        let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
+                        self.paint_icon(ui, entry, rect);
+                        ui.add_space(8.0);
+                    }
+                    ui.label(&name);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button = ui
+                            .add_enabled_ui(reason.is_none() && !moving, |ui| widgets::labelled_button(ui, "Move", &format!("Move {name}"), Kind::Secondary, 76.0))
+                            .inner;
+                        if let Some(reason) = reason {
+                            a11y::describe(ui, &button, reason);
+                            let _ = button.clone().on_disabled_hover_text(reason);
+                        }
+                        if button.clicked() {
+                            move_app = Some((id.clone(), name.clone()));
+                        }
+                        ui.add_space(12.0);
+                        let text = if moving { "Moving…".to_string() } else { size.map_or_else(|| "Size unknown".to_string(), human_size) };
+                        ui.label(RichText::new(text).size(12.0).color(t.muted));
+                    });
+                });
+            }
+        });
+        if let Some((id, name)) = move_app {
+            self.start_move(&ctx, &id, &name);
+        }
+    }
+
+    /// Asks where to, then moves the app off the window's thread.
+    fn start_move(&mut self, ctx: &egui::Context, id: &str, name: &str) {
+        let Some(record) = self.installed.get(id).cloned() else { return };
+        // The dialog starts where the app is now, never in a folder some other program used last.
+        let now = match &record.how {
+            blindcraft_native::records::How::Unpacked { folder, .. } => folder.parent().and_then(|p| p.parent()).map(std::path::Path::to_path_buf),
+            blindcraft_native::records::How::AppImage { file } => file.parent().map(std::path::Path::to_path_buf),
+            _ => None,
+        }
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| self.apps_folder());
+        let Some(folder) = rfd::FileDialog::new().set_title(format!("Move {name} to…")).set_directory(&now).pick_folder() else {
+            self.set_status(format!("{name} was not moved."));
+            return;
+        };
+        self.moving = Some(id.to_string());
+        self.set_status(format!("Moving {name} to {}.", folder.display()));
+        let (tx, ctx, id) = (self.tx.clone(), ctx.clone(), id.to_string());
+        std::thread::spawn(move || {
+            let result = blindcraft_native::storage::move_app(&record, &folder);
+            let _ = tx.send(crate::app::Msg::Moved { id, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// The card beside Storage: the disk's free room, and the folders.
+    fn disk_card(&mut self, ui: &mut Ui) {
+        let apps_folder = self.apps_folder();
+        let downloads = paths::downloads_dir();
+        let disk = blindcraft_native::storage::disk_space(&apps_folder);
+        let (mut open_apps, mut open_cache) = (false, false);
+        context_card(ui, "Disk & folders", |ui| {
+            if let Some((free, total)) = disk {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Disk with your apps").size(13.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.strong(format!("{} free", human_size(free))));
+                });
+                let used = total.saturating_sub(free);
+                let caption = format!("{} used of {}", human_size(used), human_size(total));
+                disk_bar(ui, if total == 0 { 0.0 } else { used as f32 / total as f32 }, &format!("Disk with your apps: {caption}"));
+                ui.add_space(4.0);
+                note(ui, &caption);
+                ui.separator();
+            }
+            folder(ui, "Installed apps", &apps_folder.display().to_string());
+            ui.add_space(6.0);
+            folder(ui, "Installer cache", &downloads.display().to_string());
+            ui.separator();
+            ui.horizontal(|ui| {
+                let w = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+                open_apps = widgets::labelled_button(ui, "Open apps", "Open the Installed apps folder", Kind::Secondary, w).clicked();
+                open_cache = widgets::labelled_button(ui, "Open cache", "Open the Installer cache folder", Kind::Secondary, w).clicked();
+            });
+        });
+        if open_apps {
+            let _ = std::fs::create_dir_all(&apps_folder);
+            self.open_target(&apps_folder.to_string_lossy());
+        }
+        if open_cache {
+            let _ = std::fs::create_dir_all(&downloads);
+            self.open_target(&downloads.to_string_lossy());
+        }
+    }
+
+    // ---- Advanced ---------------------------------------------------------------------------
+
+    fn advanced_body(&mut self, ui: &mut Ui) {
+        let nightly = self.settings.nightly;
+        let mut toggle = false;
+        rows_card(ui, |ui| {
+            ui.add_space(14.0);
+            let label = if nightly { "Turn off Nightly builds" } else { "Turn on Nightly builds" };
+            let reserved = widgets::button_width(ui, label, 0.0) + 24.0;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - reserved).max(0.0));
+                    strong_line(ui, if nightly { "Nightly builds are on" } else { "Nightly builds are off" });
+                    ui.add_space(6.0);
+                    note(ui, "Each app's newest pre-release, installed beside the stable copy with its own settings.");
+                    ui.add_space(5.0);
+                    note(ui, "Turning this off keeps installed Nightly copies.");
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    toggle = widgets::button(ui, label, Kind::Secondary, 0.0).clicked();
+                });
+            });
+            ui.add_space(14.0);
+        });
+        if toggle {
+            self.settings.nightly = !nightly;
+            self.save_settings();
+            self.set_status(if nightly { "Nightly builds are off." } else { "Nightly builds are on." });
+            let ctx = ui.ctx().clone();
+            self.start_check(&ctx, false);
+        }
+
+        group_heading(ui, "Network");
+        rows_card(ui, |ui| {
+            let help = "The launcher uses the proxy in the environment (https_proxy) unless you set one here.";
+            setting_row(ui, "Proxy", help, true, |ui, label| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.field_proxy).hint_text("http://host:port").desired_width(200.0)).labelled_by(label);
+                a11y::focus_ring(ui, &r);
+                if widgets::labelled_button(ui, "Use", "Use this proxy", Kind::Secondary, 0.0).clicked() {
+                    let proxy = self.field_proxy.trim().to_string();
+                    self.settings.proxy = (!proxy.is_empty()).then_some(proxy.clone());
+                    self.save_settings();
+                    self.apply_proxy();
+                    self.set_status(if proxy.is_empty() { "No proxy set.".to_string() } else { format!("Using the proxy {proxy}.") });
+                }
+                if self.settings.proxy.is_some() && widgets::labelled_button(ui, "Reset", "Reset the proxy to the system's", Kind::Secondary, 0.0).clicked() {
+                    self.settings.proxy = None;
+                    self.field_proxy.clear();
+                    self.save_settings();
+                    self.apply_proxy();
+                    self.set_status("Proxy reset to the system's.");
                 }
             });
         });
+
+        group_heading(ui, "Reset");
+        rows_card(ui, |ui| self.reset_row(ui));
     }
 
-    fn general(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, "General", 3);
-        let tray = self.hooks.has_tray;
-        let mut keep = self.settings.keep_in_tray;
-        let help = if tray {
-            "When you close the window. Open or quit it from the tray icon."
-        } else {
-            "When you close the window. The tray icon isn't available on this desktop."
-        };
-        if a11y::setting_toggle(ui, "Keep running in the tray", &mut keep, help) {
-            self.settings.keep_in_tray = keep;
-            self.save_settings();
+    /// Reset…, then Cancel and Reset in its place: the first click only asks. Focus goes to
+    /// Cancel, the safe answer, when the question appears.
+    fn reset_row(&mut self, ui: &mut Ui) {
+        let asking_id = egui::Id::unique("settings-reset-asking");
+        let asking = ui.data(|d| d.get_temp::<bool>(asking_id)).unwrap_or(false);
+        let mut next = asking;
+        let mut reset = false;
+        let help = if asking { "This cannot be undone." } else { "Clears settings and saved replies from GitHub. Installed apps and your files stay." };
+        setting_row(ui, "Reset the launcher", help, true, |ui, _| {
+            if !asking {
+                next = widgets::labelled_button(ui, "Reset…", "Reset the launcher… (asks first)", Kind::Secondary, 0.0).clicked();
+                return;
+            }
+            let cancel = widgets::labelled_button(ui, "Cancel", "Cancel, keep the settings", Kind::Secondary, 0.0);
+            if ui.data(|d| d.get_temp::<bool>(asking_id.with("focus"))).unwrap_or(false) {
+                cancel.request_focus();
+            }
+            if cancel.clicked() {
+                next = false;
+            }
+            if widgets::labelled_button(ui, "Reset", "Reset the launcher now", Kind::Danger, 0.0).clicked() {
+                reset = true;
+                next = false;
+            }
+        });
+        if next && !asking {
+            self.set_status("Reset the launcher? This cannot be undone. Choose Cancel or Reset.");
         }
-        let mut login = system::starts_at_login();
-        if a11y::setting_toggle(ui, "Start at login", &mut login, "Opens BlindCraft Launcher when you sign in.") {
-            match system::set_start_at_login(login) {
+        ui.data_mut(|d| {
+            d.insert_temp(asking_id.with("focus"), next && !asking);
+            d.insert_temp(asking_id, next);
+        });
+        if reset {
+            match system::reset() {
                 Ok(()) => {
-                    self.settings.start_at_login = login;
-                    self.save_settings();
-                    self.set_status(if login { "BlindCraft Launcher will start at login." } else { "BlindCraft Launcher won't start at login." });
+                    self.settings = crate::settings::Settings::default();
+                    theme::install(ui.ctx(), &self.settings);
+                    ui.ctx().set_zoom_factor(1.0);
+                    paths::set_install_folder(None);
+                    paths::set_downloads_folder(None);
+                    self.set_status("The launcher was reset.");
                 }
-                Err(e) => self.set_status(format!("Start at login could not be changed: {e}")),
+                Err(e) => self.set_status(format!("The launcher could not be reset: {e}")),
             }
-        }
-        ui.add_space(8.0);
-        a11y::heading(ui, "Folders", 3);
-        a11y::text(ui, &format!("Settings and logs: {}", paths::data_dir().display()));
-        ui.horizontal_wrapped(|ui| {
-            if a11y::button(ui, "Open the settings folder", "").clicked() {
-                self.open_target(&paths::data_dir().to_string_lossy());
-            }
-            if a11y::button(ui, "Open the log folder", "").clicked() {
-                self.open_target(&paths::logs_dir().to_string_lossy());
-            }
-        });
-        ui.add_space(8.0);
-        a11y::heading(ui, "Community", 3);
-        if a11y::link(ui, "The BlindCraft Team on GitHub").clicked() {
-            self.open_target(catalog::ORG_URL);
         }
     }
 
-    fn updates_section(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, "Updates", 3);
-        let mut every = self.settings.check_every;
-        let options: Vec<(CheckEvery, &str)> = CheckEvery::ALL.iter().map(|c| (*c, c.label())).collect();
-        if a11y::choice(ui, "Check for updates", &mut every, &options) {
-            self.settings.check_every = every;
-            self.save_settings();
-            self.set_status(format!("Check for updates: {}.", every.label().to_lowercase()));
-        }
-        a11y::secondary(ui, "How often the launcher asks GitHub for new versions while it's open.");
-        ui.add_space(6.0);
-        let mut auto = self.settings.auto_install;
-        if a11y::setting_toggle(ui, "Install updates automatically", &mut auto, "Downloads and installs app updates after each check.") {
-            self.settings.auto_install = auto;
-            self.save_settings();
-        }
-        let mut notify = self.settings.notify;
-        if a11y::setting_toggle(ui, "Notify me when an update is ready", &mut notify, "Shows a desktop notification when an installed app has an update.") {
-            self.settings.notify = notify;
-            self.save_settings();
-        }
-        let mut downloads = self.settings.simultaneous_downloads;
-        if a11y::choice(ui, "Simultaneous downloads", &mut downloads, &[(1, "1"), (2, "2"), (3, "3"), (4, "4"), (0, "No limit")]) {
-            self.settings.simultaneous_downloads = downloads;
-            self.save_settings();
-        }
-        a11y::secondary(ui, "Downloads running together share your connection, so each one is slower.");
-        ui.add_space(8.0);
-        a11y::heading(ui, "Release channel", 3);
-        let mut channel = self.settings.channel;
-        if a11y::choice(ui, "Default channel", &mut channel, &[(Channel::Stable, "Stable"), (Channel::Beta, "Beta")]) {
-            self.settings.channel = channel;
-            self.save_settings();
-            let ctx = ui.ctx().clone();
-            self.start_check(&ctx, false);
-        }
-        a11y::secondary(ui, "Beta offers pre-releases too, installed over the stable copy. Each app can follow its own channel below.");
-        let apps: Vec<(String, String)> = self.catalog.apps.iter().map(|a| (a.app.id.clone(), a.app.name.clone())).collect();
-        for (id, name) in apps {
-            let mut ch = self.settings.channel_of(&id);
-            if a11y::choice(ui, &format!("{name} channel"), &mut ch, &[(Channel::Stable, "Stable"), (Channel::Beta, "Beta")]) {
-                if ch == self.settings.channel {
-                    self.settings.app_channels.remove(&id);
-                } else {
-                    self.settings.app_channels.insert(id.clone(), ch);
-                }
-                self.save_settings();
-                let ctx = ui.ctx().clone();
-                self.start_check(&ctx, false);
-            }
-        }
-        ui.add_space(8.0);
-        a11y::heading(ui, "Launcher", 3);
-        a11y::text(ui, &format!("{} {}", catalog::LAUNCHER_NAME, env!("CARGO_PKG_VERSION")));
-        match &self.launcher_update {
-            Some(r) => a11y::text(ui, &format!("Version {} is available.", r.version_text())),
-            None => a11y::text(ui, "Up to date, as of the last check."),
-        };
-        if a11y::button(ui, "Check now", "Checks the apps and the launcher.").clicked() {
-            let ctx = ui.ctx().clone();
-            self.start_check(&ctx, false);
-        }
-    }
-
-    fn appearance(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, "Appearance", 3);
-        let mut mode = self.settings.mode;
-        let options: Vec<(Mode, &str)> = Mode::ALL.iter().map(|m| (*m, m.label())).collect();
-        if a11y::choice(ui, "Mode", &mut mode, &options) {
-            self.settings.mode = mode;
-            crate::theme::install(ui.ctx(), &self.settings);
-            self.save_settings();
-            self.set_status(format!("Mode: {}.", mode.label().to_lowercase()));
-        }
-        let mut density = self.settings.density;
-        if a11y::choice(ui, "Density", &mut density, &[(Density::Comfortable, "Comfortable"), (Density::Compact, "Compact")]) {
-            self.settings.density = density;
-            crate::theme::install(ui.ctx(), &self.settings);
-            self.save_settings();
-        }
-        a11y::secondary(ui, "Comfortable gives controls more room.");
-        ui.add_space(6.0);
-        let zoom = ui.ctx().zoom_factor();
-        a11y::text(ui, &format!("Text size: {:.0} percent", zoom * 100.0));
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled_ui(zoom < MAX_ZOOM - 0.01, |ui| a11y::button(ui, "Larger text", "Ctrl and plus do the same.")).inner.clicked() {
-                let ctx = ui.ctx().clone();
-                self.set_zoom(&ctx, zoom + 0.25);
-            }
-            if ui.add_enabled_ui(zoom > MIN_ZOOM + 0.01, |ui| a11y::button(ui, "Smaller text", "Ctrl and minus do the same.")).inner.clicked() {
-                let ctx = ui.ctx().clone();
-                self.set_zoom(&ctx, zoom - 0.25);
-            }
-            if (zoom - 1.0).abs() > 0.01 && a11y::button(ui, "Normal text size", "Ctrl and 0 do the same.").clicked() {
-                let ctx = ui.ctx().clone();
-                self.set_zoom(&ctx, 1.0);
-            }
+    /// The card beside Advanced: the facts a bug report needs, Copy diagnostics, Export settings
+    /// and Open logs.
+    fn diagnostics_card(&mut self, ui: &mut Ui) {
+        let (mut copy, mut export, mut logs) = (false, false, false);
+        let nightly = self.settings.nightly;
+        context_card(ui, "Diagnostics & backup", |ui| {
+            ui.spacing_mut().item_spacing.y = 7.0;
+            fact(ui, "Launcher", &format!("{} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
+            fact(ui, "Platform", std::env::consts::OS);
+            fact(ui, "UI engine", "egui 0.37");
+            fact(ui, "Settings file", "settings.json");
+            fact(ui, "Nightly builds", if nightly { "On" } else { "Off" });
+            ui.add_space(10.0);
+            ui.strong("Before resetting");
+            note(ui, "Export a copy of settings.json or copy the diagnostics first.");
+            ui.add_space(10.0);
+            let w = ui.available_width();
+            copy = widgets::labelled_button(ui, "Copy diagnostics", "Copy diagnostics, for a bug report", Kind::Secondary, w).clicked();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let half = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+                export = widgets::labelled_button(ui, "Export settings", "Export settings to your Downloads folder", Kind::Secondary, half).clicked();
+                logs = widgets::labelled_button(ui, "Open logs", "Open the log folder", Kind::Secondary, half).clicked();
+            });
         });
-    }
-
-    fn storage(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, "Storage", 3);
-        let apps_size = system::folder_size(&paths::linux_apps_dir()) + system::folder_size(&paths::appimage_dir().join("never-a-real-folder"));
-        a11y::text(ui, &format!("Apps installed by the launcher: {} installed, {} in its own folder", self.installed.values().filter(|r| r.by_launcher).count(), human_size(apps_size)));
-        let cache = system::folder_size(&paths::downloads_dir());
-        a11y::text(ui, &format!("Downloads cache: {} of unfinished downloads. They are removed after a day.", human_size(cache)));
-        let busy = !self.jobs.is_empty();
-        ui.horizontal_wrapped(|ui| {
-            let r = ui.add_enabled_ui(!busy && cache > 0, |ui| a11y::button(ui, "Clear cache", if busy { "Finish or cancel downloads first." } else { "" })).inner;
-            if r.clicked() {
-                match system::clear_download_cache() {
-                    Ok(size) => self.set_status(format!("Downloads cache cleared ({}).", human_size(size))),
-                    Err(e) => self.set_status(format!("The cache could not be cleared: {e}")),
-                }
-            }
-            if a11y::button(ui, "Open the downloads folder", "").clicked() {
-                self.open_target(&paths::downloads_dir().to_string_lossy());
-            }
-        });
-        ui.add_space(8.0);
-        a11y::heading(ui, "Install folder", 3);
-        a11y::secondary(ui, "New tar.gz and AppImage installs (zip on Windows) go into this folder. Flatpaks and installers use the system's place. Updates stay where the app is.");
-        let current = self.settings.install_folder.clone().unwrap_or_else(|| "System default".to_string());
-        a11y::text(ui, &format!("Now: {current}"));
-        ui.horizontal_wrapped(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.field_folder).hint_text("Folder path").desired_width(320.0));
-            a11y::name(ui, &r, "Install folder path");
-            a11y::focus_ring(ui, &r);
-            if a11y::button(ui, "Use this folder", "").clicked() {
-                let folder = self.field_folder.trim().to_string();
-                if folder.is_empty() {
-                    self.set_status("Type a folder path first.");
-                } else if let Err(e) = std::fs::create_dir_all(&folder) {
-                    self.set_status(format!("That folder can't be used: {e}"));
-                } else {
-                    self.settings.install_folder = Some(folder.clone());
-                    paths::set_install_folder(Some(folder.clone().into()));
-                    self.save_settings();
-                    self.set_status(format!("New installs go into {folder}."));
-                }
-            }
-            if self.settings.install_folder.is_some() && a11y::button(ui, "Use default", "").clicked() {
-                self.settings.install_folder = None;
-                self.field_folder.clear();
-                paths::set_install_folder(None);
-                self.save_settings();
-                self.set_status("New installs go into the default folder.");
-            }
-        });
-    }
-
-    fn advanced(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, "Network", 3);
-        a11y::secondary(ui, "The launcher uses the proxy in the environment (https_proxy) unless you set one here.");
-        ui.horizontal_wrapped(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.field_proxy).hint_text("http://host:port").desired_width(280.0));
-            a11y::name(ui, &r, "Proxy address");
-            a11y::focus_ring(ui, &r);
-            if a11y::button(ui, "Use this proxy", "").clicked() {
-                let proxy = self.field_proxy.trim().to_string();
-                self.settings.proxy = (!proxy.is_empty()).then_some(proxy.clone());
-                self.save_settings();
-                self.apply_proxy();
-                self.set_status(if proxy.is_empty() { "No proxy set.".to_string() } else { format!("Using the proxy {proxy}.") });
-            }
-            if self.settings.proxy.is_some() && a11y::button(ui, "Reset proxy", "").clicked() {
-                self.settings.proxy = None;
-                self.field_proxy.clear();
-                self.save_settings();
-                self.apply_proxy();
-                self.set_status("Proxy reset to the system's.");
-            }
-        });
-        ui.add_space(8.0);
-        a11y::heading(ui, "Nightly builds", 3);
-        let mut nightly = self.settings.nightly;
-        if a11y::setting_toggle(
-            ui,
-            "Nightly builds",
-            &mut nightly,
-            "Shows each app's newest pre-release as a Nightly copy, installed beside the stable one with its own settings. Turning this off keeps installed Nightly copies.",
-        ) {
-            self.settings.nightly = nightly;
-            self.save_settings();
-            let ctx = ui.ctx().clone();
-            self.start_check(&ctx, false);
+        if copy {
+            ui.ctx().copy_text(system::diagnostics());
+            self.set_status("Diagnostics copied.");
         }
-        ui.add_space(8.0);
-        a11y::heading(ui, "Diagnostics and backup", 3);
-        ui.horizontal_wrapped(|ui| {
-            if a11y::button(ui, "Copy diagnostics", "Copies the launcher's version, system and folders, for a bug report.").clicked() {
-                ui.ctx().copy_text(system::diagnostics());
-                self.set_status("Diagnostics copied.");
+        if export {
+            let target = dirs_download().join("blindcraft-launcher-settings.json");
+            match std::fs::copy(paths::settings_file(), &target) {
+                Ok(_) => self.set_status(format!("Settings exported to {}.", target.display())),
+                Err(e) => self.set_status(format!("The settings could not be exported: {e}")),
             }
-            if a11y::button(ui, "Export settings", "Saves a copy of the settings to your Downloads folder.").clicked() {
-                let target = dirs_download().join("blindcraft-launcher-settings.json");
-                match std::fs::copy(paths::settings_file(), &target) {
-                    Ok(_) => self.set_status(format!("Settings exported to {}.", target.display())),
-                    Err(e) => self.set_status(format!("The settings could not be exported: {e}")),
-                }
-            }
-            if a11y::button(ui, "Open the log folder", "").clicked() {
-                self.open_target(&paths::logs_dir().to_string_lossy());
-            }
-        });
-        ui.add_space(8.0);
-        a11y::heading(ui, "Reset", 3);
-        a11y::secondary(ui, "Clears settings and saved replies. Installed apps and your files stay.");
-        if a11y::button(ui, "Reset the launcher…", "Asks before resetting.").clicked() {
-            self.dialog = Some(Dialog::ConfirmReset);
-            self.dialog_opened = false;
         }
-    }
-
-    fn about(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, catalog::LAUNCHER_NAME, 3);
-        a11y::text(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")));
-        a11y::text(ui, &format!("System: {} {}", std::env::consts::OS, std::env::consts::ARCH));
-        a11y::text(ui, "Made by the BlindCraft Team. Every screen works with a screen reader and the keyboard alone.");
-        ui.horizontal_wrapped(|ui| {
-            if a11y::link(ui, "BlindCraft Launcher on GitHub").clicked() {
-                self.open_target(&format!("https://github.com/{}", catalog::LAUNCHER_REPO));
-            }
-        });
-        ui.add_space(8.0);
-        if a11y::button(ui, "Quit BlindCraft Launcher", "Closes the launcher, even when it keeps running in the tray.").clicked() {
-            let ctx = ui.ctx().clone();
-            self.quit(&ctx);
+        if logs {
+            self.open_target(&paths::logs_dir().to_string_lossy());
         }
     }
 }

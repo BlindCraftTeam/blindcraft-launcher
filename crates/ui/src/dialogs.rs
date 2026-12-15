@@ -16,14 +16,22 @@ impl LauncherApp {
         let first = !self.dialog_opened;
         self.dialog_opened = true;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("blindcraft-dialog")).show(ctx, |ui| {
+        // ArtCraft's dialog: a square panel on the popover surface with a strong hairline and a
+        // shadow, 24 px inside, over a tinted dim.
+        let tokens = crate::theme::Tokens::get(ctx);
+        let frame = egui::Frame::new()
+            .fill(tokens.popover)
+            .stroke(egui::Stroke::new(1.0, tokens.line_strong))
+            .shadow(crate::theme::shadow(&tokens))
+            .inner_margin(egui::Margin::same(crate::theme::PAD as i8));
+        let modal = egui::Modal::new(egui::Id::unique("blindcraft-dialog")).frame(frame).backdrop_color(crate::theme::scrim(&tokens)).show(ctx, |ui| {
             ui.set_max_width((ctx.content_rect().width() - 40.0).clamp(280.0, 720.0));
+            ui.spacing_mut().item_spacing.y = 10.0;
             match &dialog {
                 Dialog::ConfirmUninstall(id) => close = self.uninstall_dialog(ui, id, first),
                 Dialog::ReleaseNotes(id) => close = self.notes_dialog(ui, id, first),
                 Dialog::Picture { id, index } => close = self.picture_dialog(ui, id, *index, first),
                 Dialog::Announcements => close = self.announcements_dialog(ui, first),
-                Dialog::ConfirmReset => close = self.reset_dialog(ui, first),
                 Dialog::Versions(id) => close = self.versions_dialog(ui, id, first),
                 Dialog::LaunchOptions(id) => close = self.launch_options_dialog(ui, id, first),
             }
@@ -43,7 +51,6 @@ impl LauncherApp {
                     }
                     Dialog::Picture { .. } => FocusTarget::Named("details-top".into()),
                     Dialog::Announcements => FocusTarget::Named("Announcements".into()),
-                    Dialog::ConfirmReset => FocusTarget::Named("Settings".into()),
                 });
             }
         }
@@ -61,6 +68,7 @@ impl LauncherApp {
             Some(blindcraft_native::records::How::Flatpak { .. }) => "Flatpak will remove it.",
             Some(blindcraft_native::records::How::WindowsInstaller { .. }) => "Windows will remove it like any installed program.",
             Some(blindcraft_native::records::How::MacApp { .. }) => "The app will be removed from the Applications folder.",
+            Some(blindcraft_native::records::How::SystemPackage { .. }) => "Your system's package tool will remove it. It asks for your password.",
             _ => "Its files and menu entry will be removed.",
         };
         a11y::text(ui, &format!("{what} will be removed from this computer. {detail} Your documents and settings stay."));
@@ -206,33 +214,6 @@ impl LauncherApp {
                     }
                 });
                 ui.separator();
-            }
-        });
-        done
-    }
-
-    fn reset_dialog(&mut self, ui: &mut Ui, first: bool) -> bool {
-        a11y::name_container(ui, "Reset the launcher?");
-        a11y::heading(ui, "Reset the launcher?", 2);
-        a11y::text(ui, "This clears the launcher's settings and saved replies from GitHub. Installed apps and your files stay. This cannot be undone.");
-        let mut done = false;
-        ui.horizontal_wrapped(|ui| {
-            let cancel = a11y::button(ui, "Cancel", "");
-            if first {
-                cancel.request_focus();
-            }
-            done |= cancel.clicked();
-            if a11y::button(ui, "Reset the launcher now", "").clicked() {
-                match blindcraft_native::system::reset() {
-                    Ok(()) => {
-                        self.settings = crate::settings::Settings::default();
-                        crate::theme::install(ui.ctx(), &self.settings);
-                        ui.ctx().set_zoom_factor(1.0);
-                        self.set_status("The launcher was reset.");
-                    }
-                    Err(e) => self.set_status(format!("The launcher could not be reset: {e}")),
-                }
-                done = true;
             }
         });
         done

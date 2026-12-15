@@ -1,6 +1,13 @@
-//! Talking to GitHub's API: short timeouts, saved replies checked with ETags (a reply that hasn't
-//! changed doesn't count against GitHub's limit), and no requests at all while GitHub's rate limit
-//! is in force.
+//! Talking to GitHub's API: short timeouts, saved replies checked with ETags, and the GitHub
+//! budget (`github_budget`), as ArtCraft Launcher does:
+//!
+//! - A saved reply less than an hour old is used without asking GitHub (two minutes old for a
+//!   check the person asks for), so starting the launcher again doesn't ask again.
+//! - At most 30 API requests an hour, counted across restarts, 10 short of GitHub's own count.
+//! - No requests at all while GitHub's rate limit is in force.
+//!
+//! A "not changed" answer still counts against GitHub's limit for a launcher that isn't signed
+//! in, so the ETags save bytes, not requests.
 
 use std::fs;
 use std::io::Read;
@@ -68,7 +75,34 @@ struct Saved {
     url: String,
     etag: Option<String>,
     body: String,
+    /// When GitHub last answered for this address (Unix seconds); 0 for replies saved before
+    /// this was kept.
+    #[serde(default)]
+    fetched_at: i64,
 }
+
+/// How a request may be answered: who it is for, and how old a saved reply may be to stand in
+/// without asking GitHub.
+#[derive(Clone, Copy, Debug)]
+pub struct Ask {
+    pub priority: Priority,
+    /// Seconds.
+    pub max_age: i64,
+}
+
+impl Ask {
+    /// An automatic check (at start, on the schedule): a reply less than an hour old stands.
+    pub const fn auto(priority: Priority) -> Self {
+        Self { priority, max_age: 60 * 60 }
+    }
+
+    /// A check the person asked for: GitHub is asked unless it answered in the last two minutes.
+    pub const fn now() -> Self {
+        Self { priority: Priority::User, max_age: 2 * 60 }
+    }
+}
+
+pub use crate::github_budget::Priority;
 
 pub struct Client {
     api: ureq::Agent,
@@ -76,6 +110,10 @@ pub struct Client {
     cache_dir: PathBuf,
     /// While set, GitHub's limit is used up: no API calls before this time.
     held_until: Mutex<Option<DateTime<Local>>>,
+    /// This launcher's own ceiling on API requests, kept with the saved replies.
+    budget: crate::github_budget::GitHubBudget,
+    /// For reading where github.com's "latest release" address points, without following it.
+    no_redirect: ureq::Agent,
 }
 
 impl Default for Client {
@@ -119,7 +157,21 @@ impl Client {
             .user_agent(&user_agent())
             .redirects(10)
             .build();
-        Self { api, files, cache_dir, held_until: Mutex::new(None) }
+        // A hold GitHub gave before a restart still stands: asking again before it lifts is
+        // refused anyway, and counts against the limit.
+        let held = load_hold(&cache_dir);
+        if let Some(until) = held {
+            log::line(format!("github: still holding all checks until {}, as GitHub asked", until.format("%H:%M:%S")));
+        }
+        let no_redirect = builder(ureq::AgentBuilder::new())
+            .timeout_connect(API_TIMEOUT)
+            .timeout_read(API_TIMEOUT)
+            .timeout(API_TOTAL)
+            .user_agent(&user_agent())
+            .redirects(0)
+            .build();
+        let budget = crate::github_budget::GitHubBudget::load(cache_dir.join("github-budget.json"), crate::github_budget::LIMIT);
+        Self { api, files, cache_dir, held_until: Mutex::new(held), budget, no_redirect }
     }
 
     /// GETs a file (a picture) of at most `max` bytes. Kept on disk for a week, so a picture is
@@ -173,20 +225,42 @@ impl Client {
         }
     }
 
-    /// The time GitHub's limit lifts, while it is in force.
+    /// The time GitHub's limit lifts, while it is in force (also after a restart), or when this
+    /// launcher's own budget lets an automatic check ask again.
     pub fn held_until(&self) -> Option<DateTime<Local>> {
-        let mut held = self.held_until.lock().ok()?;
-        if held.is_some_and(|t| t <= Local::now()) {
-            *held = None;
+        let hold = {
+            let mut held = self.held_until.lock().ok()?;
+            if held.is_some_and(|t| t <= Local::now()) {
+                *held = None;
+            }
+            *held
+        };
+        let budget = self
+            .budget
+            .next_free(Priority::Background, Local::now().timestamp())
+            .and_then(|at| Local.timestamp_opt(at, 0).single());
+        match (hold, budget) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
         }
-        *held
     }
 
-    /// GETs a GitHub API address. A saved reply is sent with its ETag and reused when GitHub says
-    /// nothing changed. When GitHub can't be reached or the limit is used up, the saved reply is
-    /// returned marked `stale`, or the error when there's none.
+    /// GETs a GitHub API address for an automatic check of the launcher's own (see [`Ask::auto`]).
     pub fn get_api(&self, url: &str) -> Result<Reply, HttpError> {
+        self.get_api_as(url, Ask::auto(Priority::Background))
+    }
+
+    /// GETs a GitHub API address. A saved reply younger than `ask.max_age` is used as it is.
+    /// Otherwise GitHub is asked, within the budget, with the saved reply's ETag. When GitHub
+    /// can't be asked or can't be reached, the saved reply is returned marked `stale`, or the
+    /// error when there's none.
+    pub fn get_api_as(&self, url: &str, ask: Ask) -> Result<Reply, HttpError> {
         let saved = self.load_saved(url);
+        let now = Local::now().timestamp();
+        if let Some(s) = saved.as_ref().filter(|s| s.fetched_at > 0 && now - s.fetched_at < ask.max_age && now >= s.fetched_at) {
+            log::line(format!("github: {url} answered from the reply saved {} min ago", (now - s.fetched_at) / 60));
+            return Ok(Reply { body: s.body.clone(), stale: false });
+        }
         let stale_or = |err: HttpError| match &saved {
             Some(s) if !matches!(err, HttpError::NotFound) => {
                 log::line(format!("github: using the saved reply for {url}: {err}"));
@@ -194,8 +268,20 @@ impl Client {
             }
             _ => Err(err),
         };
-        if let Some(until) = self.held_until() {
-            return stale_or(HttpError::RateLimited { until: Some(until) });
+        {
+            let hold = self.held_until.lock().ok().and_then(|h| *h).filter(|t| *t > Local::now());
+            if let Some(until) = hold {
+                return stale_or(HttpError::RateLimited { until: Some(until) });
+            }
+        }
+        let budgeted = url.starts_with("https://api.github.com/");
+        if budgeted && let Err(at) = self.budget.take(ask.priority, now) {
+            let until = Local.timestamp_opt(at, 0).single();
+            log::line(format!(
+                "github: {url} not asked: the launcher's GitHub budget is used up until {}",
+                until.map_or_else(|| "later".into(), |t| t.format("%H:%M").to_string())
+            ));
+            return stale_or(HttpError::RateLimited { until });
         }
 
         let mut request = self
@@ -207,29 +293,43 @@ impl Client {
             request = request.set("If-None-Match", etag);
         }
         log::line(format!("github: GET {url}"));
+        let observe = |response: &ureq::Response| {
+            if budgeted {
+                let count = |name: &str| response.header(name).and_then(|v| v.trim().parse::<i64>().ok());
+                self.budget.observe(count("x-ratelimit-remaining"), count("x-ratelimit-reset"), Local::now().timestamp());
+            }
+        };
         match request.call() {
             Ok(response) if response.status() == 304 => {
+                observe(&response);
                 log::line(format!("github: {url} unchanged (304)"));
                 match saved {
-                    Some(s) => Ok(Reply { body: s.body, stale: false }),
+                    Some(mut s) => {
+                        s.fetched_at = now;
+                        self.save(&s);
+                        Ok(Reply { body: s.body, stale: false })
+                    }
                     None => Err(HttpError::Body("unchanged, but no saved copy".into())),
                 }
             }
             Ok(response) => {
+                observe(&response);
                 let etag = response.header("etag").map(str::to_string);
                 let mut body = String::new();
                 if let Err(e) = response.into_reader().take(MAX_API_BYTES).read_to_string(&mut body) {
                     return stale_or(HttpError::Body(e.to_string()));
                 }
                 log::line(format!("github: {url} ok, {} bytes", body.len()));
-                self.save(&Saved { url: url.to_string(), etag, body: body.clone() });
+                self.save(&Saved { url: url.to_string(), etag, body: body.clone(), fetched_at: now });
                 Ok(Reply { body, stale: false })
             }
-            Err(ureq::Error::Status(404, _)) => {
+            Err(ureq::Error::Status(404, response)) => {
+                observe(&response);
                 log::line(format!("github: {url} not found (404)"));
                 Err(HttpError::NotFound)
             }
             Err(ureq::Error::Status(code @ (403 | 429), response)) => {
+                observe(&response);
                 let remaining = response.header("x-ratelimit-remaining").map(str::to_string);
                 let reset = response.header("x-ratelimit-reset").and_then(|r| r.parse::<i64>().ok());
                 let retry_after = response.header("retry-after").and_then(|r| r.parse::<i64>().ok());
@@ -237,11 +337,13 @@ impl Client {
                     let until = reset
                         .and_then(|secs| Local.timestamp_opt(secs, 0).single())
                         .or_else(|| retry_after.map(|s| Local::now() + chrono::Duration::seconds(s)))
-                        .unwrap_or_else(|| Local::now() + chrono::Duration::hours(1));
+                        .unwrap_or_else(|| Local::now() + chrono::Duration::hours(1))
+                        .min(Local::now() + chrono::Duration::hours(1));
                     log::line(format!("github: rate limit reached, holding all checks until {}", until.format("%H:%M:%S")));
                     if let Ok(mut held) = self.held_until.lock() {
                         *held = Some(until);
                     }
+                    save_hold(&self.cache_dir, until);
                     stale_or(HttpError::RateLimited { until: Some(until) })
                 } else {
                     log::line(format!("github: {url} refused ({code})"));
@@ -257,5 +359,120 @@ impl Client {
                 stale_or(HttpError::Network(t.to_string()))
             }
         }
+    }
+
+    /// Where `url` (on github.com) points, without following it: the `Location` of a redirect,
+    /// `None` for a page that isn't there. Not an API request: it costs none of GitHub's limit.
+    pub fn redirect_target(&self, url: &str) -> Result<Option<String>, HttpError> {
+        log::line(format!("github: HEAD {url}"));
+        match self.no_redirect.head(url).call() {
+            Ok(r) if (300..400).contains(&r.status()) => Ok(r.header("location").map(str::to_string)),
+            Ok(r) => Err(HttpError::Status(r.status())),
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(ureq::Error::Status(code, _)) => Err(HttpError::Status(code)),
+            Err(ureq::Error::Transport(t)) => Err(HttpError::Network(t.to_string())),
+        }
+    }
+
+    /// The text at `url` (a release's `SHA256SUMS.txt`), at most 1 MB; `None` when there is none.
+    pub fn get_text(&self, url: &str) -> Result<Option<String>, HttpError> {
+        match self.fetch_bytes(url, 1024 * 1024) {
+            Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+            Err(HttpError::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Where GitHub's rate-limit hold is kept between runs.
+fn hold_path(cache_dir: &std::path::Path) -> PathBuf {
+    cache_dir.join("github-hold")
+}
+
+fn save_hold(cache_dir: &std::path::Path, until: DateTime<Local>) {
+    let _ = crate::util::write_atomic(&hold_path(cache_dir), until.to_rfc3339().as_bytes());
+}
+
+/// The saved hold, while it is still in the future.
+fn load_hold(cache_dir: &std::path::Path) -> Option<DateTime<Local>> {
+    let text = std::fs::read_to_string(hold_path(cache_dir)).ok()?;
+    let until = DateTime::parse_from_rfc3339(text.trim()).ok()?.with_timezone(&Local);
+    (until > Local::now()).then_some(until)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bc-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn put(client: &Client, url: &str, body: &str, age: i64) {
+        client.save(&Saved { url: url.into(), etag: None, body: body.into(), fetched_at: Local::now().timestamp() - age });
+    }
+
+    /// Port 9 (discard) on this machine: nothing listens, so a request that goes out fails
+    /// at once, and nothing ever leaves the computer.
+    const NOWHERE: &str = "http://127.0.0.1:9/repos/x/y/releases/latest";
+
+    #[test]
+    fn a_reply_less_than_an_hour_old_is_used_without_asking() {
+        let dir = temp("fresh");
+        let client = Client::new(dir.clone());
+        put(&client, NOWHERE, "saved", 10 * 60);
+        let reply = client.get_api_as(NOWHERE, Ask::auto(Priority::Installed)).unwrap();
+        assert_eq!((reply.body.as_str(), reply.stale), ("saved", false), "not asked: no connection was tried");
+        // A check the person asks for goes out once the reply is two minutes old (here it fails,
+        // and the saved reply stands in, marked stale).
+        let reply = client.get_api_as(NOWHERE, Ask::now()).unwrap();
+        assert!(reply.stale, "asked, could not connect, saved copy used");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_reply_is_asked_again() {
+        let dir = temp("old");
+        let client = Client::new(dir.clone());
+        put(&client, NOWHERE, "saved", 2 * 60 * 60);
+        let reply = client.get_api_as(NOWHERE, Ask::auto(Priority::Installed)).unwrap();
+        assert!(reply.stale, "two hours old: asked again (and the saved copy stood in when that failed)");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_spent_budget_asks_github_nothing() {
+        let dir = temp("spent-budget");
+        let client = Client::new(dir.clone());
+        let now = Local::now().timestamp();
+        while client.budget.take(Priority::User, now).is_ok() {}
+        let url = "https://api.github.com/repos/BlindCraftTeam/ScanCraft/releases/latest";
+        put(&client, url, "saved", 2 * 60 * 60);
+        let reply = client.get_api_as(url, Ask::now()).unwrap();
+        assert!(reply.stale, "the saved reply, without a request");
+        let log = std::fs::read_to_string(dir.join("github-budget.json")).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&log).unwrap()["asked"].as_array().unwrap().len(), crate::github_budget::LIMIT);
+        assert!(client.held_until().is_some(), "the footer can say when GitHub is next asked");
+        // With nothing saved, the caller hears why.
+        let other = "https://api.github.com/repos/BlindCraftTeam/tagcraft/releases/latest";
+        assert!(matches!(client.get_api_as(other, Ask::now()), Err(HttpError::RateLimited { until: Some(_) })));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rate_limit_hold_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("bc-hold-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let until = Local::now() + chrono::Duration::minutes(20);
+        save_hold(&dir, until);
+        let client = Client::new(dir.clone());
+        assert_eq!(client.held_until().map(|t| t.timestamp()), Some(until.timestamp()));
+        save_hold(&dir, Local::now() - chrono::Duration::minutes(1));
+        assert!(Client::new(dir.clone()).held_until().is_none(), "a hold that has lifted is ignored");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

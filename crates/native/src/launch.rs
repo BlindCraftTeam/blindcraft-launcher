@@ -41,9 +41,19 @@ pub fn open_with(record: &Record, options: &str) -> Result<(), LaunchError> {
             c
         }
         How::AppImage { file } => program(file),
+        How::Unpacked { executable, .. } if util::sandboxed_only() => {
+            // Inside the launcher's sandbox, with its own home folder for its settings.
+            let home = crate::install::sandbox_home(executable);
+            let _ = std::fs::create_dir_all(&home);
+            let mut c = program(executable);
+            c.env("HOME", home);
+            c
+        }
         How::Unpacked { executable, .. } => program(executable),
         How::WindowsInstaller { executable: Some(exe), .. } => program(exe),
         How::WindowsInstaller { executable: None, .. } => return Err(LaunchError::NoProgram),
+        How::SystemPackage { executable: Some(exe), .. } => program(exe),
+        How::SystemPackage { executable: None, .. } => return Err(LaunchError::NoProgram),
         How::MacApp { bundle } => {
             let mut c = Command::new("open");
             c.arg(bundle);

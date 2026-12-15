@@ -16,11 +16,17 @@ pub fn path() -> PathBuf {
 
 /// Opens a new log for this run, keeping the two before it.
 pub fn init() {
+    init_as("blindcraft-launcher");
+}
+
+/// [`init`] under another name: `logs/<name>.log`, with `<name>.1.log` and `<name>.2.log` kept.
+/// The MCP server logs as `blindcraft-launcher-mcp`, so it never turns over the window's log.
+pub fn init_as(name: &str) {
     let dir = crate::paths::logs_dir();
     let _ = fs::create_dir_all(&dir);
-    let current = path();
-    let one = dir.join("blindcraft-launcher.1.log");
-    let two = dir.join("blindcraft-launcher.2.log");
+    let current = dir.join(format!("{name}.log"));
+    let one = dir.join(format!("{name}.1.log"));
+    let two = dir.join(format!("{name}.2.log"));
     let _ = fs::rename(&one, &two);
     let _ = fs::rename(&current, &one);
     let file = OpenOptions::new().create(true).append(true).open(&current).ok();

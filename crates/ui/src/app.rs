@@ -70,12 +70,16 @@ pub(crate) enum Msg {
     Picture { url: String, image: Option<egui::ColorImage> },
     Announcements(Vec<crate::announcements::Announcement>),
     LauncherRelease(Option<Release>),
+    /// How much room each installed app takes (Settings › Storage).
+    AppSizes(BTreeMap<String, Option<u64>>),
+    /// An app moved to another folder (Settings › Storage › Move), or why not.
+    Moved { id: String, result: Result<Record, String> },
     /// "restart" when the new launcher is in place and started; otherwise what went wrong.
     SelfUpdate(String),
 }
 
 /// Where an app stands, as the main button and the status line say it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
     Checking,
     /// No release published yet.
@@ -138,7 +142,6 @@ pub(crate) enum Dialog {
     /// A gallery picture, enlarged.
     Picture { id: String, index: usize },
     Announcements,
-    ConfirmReset,
     /// Choose version: every release of an app.
     Versions(String),
     LaunchOptions(String),
@@ -184,10 +187,11 @@ pub struct LauncherApp {
     pub(crate) hooks: Hooks,
     pub(crate) readmes: BTreeMap<String, crate::details::Readme>,
     pub(crate) pictures: BTreeMap<String, crate::details::PictureState>,
+    /// The main colour of each picture, for an app's name and version (from its icon).
+    pub(crate) picture_colours: BTreeMap<String, egui::Color32>,
     pub(crate) announcements: Vec<crate::announcements::Announcement>,
     /// Text typed into settings fields, before it is applied.
     pub(crate) field_proxy: String,
-    pub(crate) field_folder: String,
     pub(crate) field_launch: String,
     /// Every release of each app, once asked for (Choose version, Nightly).
     pub(crate) releases: BTreeMap<String, Result<Vec<Release>, String>>,
@@ -199,11 +203,23 @@ pub struct LauncherApp {
     pub(crate) last_update_count: Option<usize>,
     /// The Fonts page.
     pub(crate) fonts: crate::fonts::Fonts,
+    /// Which apps the toolbar's All apps / BlindCraft / Community tabs show.
+    pub(crate) origin: crate::chrome::Origin,
+    /// The person's own icons, by app id (Settings › Appearance › Custom app icons).
+    pub(crate) custom_icons: BTreeMap<String, egui::TextureHandle>,
+    /// What happened to the shortcut of each app with a custom icon.
+    pub(crate) shortcut_icons: BTreeMap<String, crate::appearance::ShortcutIcon>,
+    /// How much room each installed app takes, once measured; `None` until then.
+    pub(crate) app_sizes: Option<BTreeMap<String, Option<u64>>>,
+    pub(crate) measuring_sizes: bool,
+    /// The app being moved to another folder, while it is.
+    pub(crate) moving: Option<String>,
 }
 
 impl LauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>, hooks: Hooks) -> Self {
         let settings = Settings::load();
+        theme::install_fonts(&cc.egui_ctx);
         theme::install(&cc.egui_ctx, &settings);
         cc.egui_ctx.set_zoom_factor(settings.zoom);
         let (tx, rx) = channel();
@@ -231,9 +247,9 @@ impl LauncherApp {
             launcher_update_dismissed: false,
             readmes: BTreeMap::new(),
             pictures: BTreeMap::new(),
+            picture_colours: BTreeMap::new(),
             announcements: Vec::new(),
             field_proxy: settings.proxy.clone().unwrap_or_default(),
-            field_folder: settings.install_folder.clone().unwrap_or_default(),
             field_launch: String::new(),
             releases: BTreeMap::new(),
             settings,
@@ -244,8 +260,19 @@ impl LauncherApp {
             quitting: false,
             last_update_count: None,
             fonts: crate::fonts::Fonts::default(),
+            origin: crate::chrome::Origin::All,
+            custom_icons: BTreeMap::new(),
+            shortcut_icons: BTreeMap::new(),
+            app_sizes: None,
+            measuring_sizes: false,
+            moving: None,
         };
+        for (id, image) in crate::custom_icons::load_all() {
+            app.set_custom_icon(&cc.egui_ctx, &id, Some(image));
+        }
         paths::set_install_folder(app.settings.install_folder.as_deref().map(std::path::PathBuf::from));
+        paths::set_install_for_everyone(app.settings.install_for_everyone);
+        paths::set_downloads_folder(app.settings.download_folder.as_deref().map(std::path::PathBuf::from));
         download::clean_downloads(&paths::downloads_dir());
         app.start_check(&cc.egui_ctx, false);
         app
@@ -282,7 +309,8 @@ impl LauncherApp {
     /// The build to install here, from the release the app follows.
     pub(crate) fn choice(&self, entry: &AppRelease) -> Option<(Asset, FileInfo)> {
         let release = entry.release.as_ref()?;
-        platform::pick(&release.assets, self.os?, self.arch?).map(|(a, info)| (a.clone(), info))
+        let (os, arch) = (self.os?, self.arch?);
+        platform::pick_with(&release.assets, os, arch, &blindcraft_native::install::available_kinds(os)).map(|(a, info)| (a.clone(), info))
     }
 
     pub(crate) fn status_of(&self, entry: &AppRelease) -> Status {
@@ -343,7 +371,19 @@ impl LauncherApp {
 
     // ---- background work ----
 
+    /// An automatic check: at start, on the schedule, after a setting changes. Answers GitHub
+    /// gave in the last hour are used without asking again.
     pub(crate) fn start_check(&mut self, ctx: &egui::Context, background: bool) {
+        self.run_check(ctx, background, false);
+    }
+
+    /// A check the person asked for (Check now, refresh, the tray): GitHub is asked again unless
+    /// it answered in the last two minutes.
+    pub(crate) fn check_now(&mut self, ctx: &egui::Context) {
+        self.run_check(ctx, false, true);
+    }
+
+    fn run_check(&mut self, ctx: &egui::Context, background: bool, asked: bool) {
         if self.checking {
             return;
         }
@@ -356,13 +396,14 @@ impl LauncherApp {
         let default_beta = self.settings.channel == crate::settings::Channel::Beta;
         let overrides: BTreeMap<String, bool> =
             self.settings.app_channels.iter().map(|(id, ch)| (id.clone(), *ch == crate::settings::Channel::Beta)).collect();
+        let check = github::Check { asked, installed: self.installed.keys().cloned().collect() };
         std::thread::spawn(move || {
-            let mut catalog = github::fetch_catalog(&client);
-            github::apply_beta(&client, &mut catalog, default_beta, &overrides);
+            let mut catalog = github::fetch_catalog(&client, &check);
+            github::apply_beta(&client, &mut catalog, default_beta, &overrides, &check);
             let apps: Vec<App> = catalog.apps.iter().map(|a| a.app.clone()).collect();
             let installed = detect::scan(&apps);
             let _ = tx.send(Msg::Checked { catalog, installed, background });
-            let launcher = github::launcher_release(&client).ok().flatten().map(|(r, _)| r);
+            let launcher = github::launcher_release(&client, &check).ok().flatten().map(|(r, _)| r);
             let _ = tx.send(Msg::LauncherRelease(launcher));
             let _ = tx.send(Msg::Announcements(crate::announcements::fetch(&client)));
             ctx.request_repaint();
@@ -427,7 +468,7 @@ impl LauncherApp {
                 .find(|(_, i)| platform::install_preference(os).contains(&i.kind) && i.arch.is_none_or(|a| a == arch))
                 .map(|(a, i)| (a.clone(), i))
         } else {
-            platform::pick(&release.assets, os, arch).map(|(a, i)| (a.clone(), i))
+            platform::pick_with(&release.assets, os, arch, &install::available_kinds(os)).map(|(a, i)| (a.clone(), i))
         };
         let Some((asset, info)) = picked else {
             self.set_status(format!("{} {} has no build the launcher can install here.", app.name, release.version_text()));
@@ -635,7 +676,7 @@ impl LauncherApp {
     }
 
     pub(crate) fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
-        let zoom = ((zoom * 4.0).round() / 4.0).clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom = ((zoom * 20.0).round() / 20.0).clamp(MIN_ZOOM, MAX_ZOOM);
         ctx.set_zoom_factor(zoom);
         self.settings.zoom = zoom;
         self.save_settings();
@@ -649,6 +690,15 @@ impl LauncherApp {
             match msg {
                 Msg::Checked { catalog, installed, background } => {
                     self.checking = false;
+                    if installed != self.installed {
+                        self.app_sizes = None;
+                    }
+                    // The launcher's own releases (What's new) are asked for again after a check
+                    // when the last ask failed.
+                    let launcher = blindcraft_core::catalog::LAUNCHER_REPO_NAME;
+                    if matches!(self.releases.get(launcher), Some(Err(e)) if e != "Loading…") {
+                        self.releases.remove(launcher);
+                    }
                     self.catalog = catalog;
                     self.installed = installed;
                     self.settings.last_check = Some(chrono::Local::now().timestamp());
@@ -695,6 +745,10 @@ impl LauncherApp {
                 }
                 Msg::Finished { id, ok, text, installed } => {
                     self.jobs.remove(&id);
+                    // The install wrote the app's shortcut again, with its own icon.
+                    self.shortcut_icons.remove(&id);
+                    // Its size changed: measured again when Storage is next shown.
+                    self.app_sizes = None;
                     self.installed = installed;
                     self.note(&id, text.clone(), !ok);
                     self.set_status(text);
@@ -712,6 +766,9 @@ impl LauncherApp {
                     self.readmes.insert(id, readme);
                 }
                 Msg::Picture { url, image } => {
+                    if let Some(colour) = image.as_ref().and_then(crate::theme::icon_colour) {
+                        self.picture_colours.insert(url.clone(), colour);
+                    }
                     let state = match image {
                         Some(image) => crate::details::PictureState::Ready(ctx.load_texture(&url, image, egui::TextureOptions::LINEAR)),
                         None => crate::details::PictureState::Failed,
@@ -728,6 +785,28 @@ impl LauncherApp {
                     } else {
                         self.set_status(text);
                     }
+                }
+                Msg::Moved { id, result } => {
+                    self.moving = None;
+                    let name = self.app_name(&id);
+                    match result {
+                        Ok(record) => {
+                            let place = match &record.how {
+                                blindcraft_native::records::How::Unpacked { folder, .. } => folder.display().to_string(),
+                                blindcraft_native::records::How::AppImage { file } => file.display().to_string(),
+                                other => other.describe(),
+                            };
+                            self.installed.insert(id.clone(), record);
+                            self.app_sizes = None;
+                            self.shortcut_icons.remove(&id);
+                            self.set_status(format!("{name} is now in {place}."));
+                        }
+                        Err(e) => self.set_status(format!("{name} was not moved: {e}")),
+                    }
+                }
+                Msg::AppSizes(sizes) => {
+                    self.measuring_sizes = false;
+                    self.app_sizes = Some(sizes);
                 }
                 Msg::LauncherRelease(release) => {
                     let ours = Version::parse(env!("CARGO_PKG_VERSION"));
@@ -774,7 +853,7 @@ impl LauncherApp {
             match command {
                 TrayCommand::Toggle if self.visible => self.put_away(ctx),
                 TrayCommand::Toggle | TrayCommand::Show => self.show_window(ctx),
-                TrayCommand::Check => self.start_check(ctx, false),
+                TrayCommand::Check => self.check_now(ctx),
                 TrayCommand::Quit => self.quit(ctx),
             }
         }
@@ -857,7 +936,8 @@ pub(crate) fn base_id(id: &str) -> String {
 pub fn background_check() -> Vec<(String, String)> {
     let settings = Settings::load();
     let client = Client::with_proxy(paths::cache_dir(), settings.proxy.as_deref());
-    let catalog = github::fetch_catalog(&client);
+    let check = github::Check { asked: false, installed: blindcraft_native::records::load().keys().cloned().collect() };
+    let catalog = github::fetch_catalog(&client, &check);
     let apps: Vec<App> = catalog.apps.iter().map(|a| a.app.clone()).collect();
     let installed = detect::scan(&apps);
     let mut updates = Vec::new();
@@ -914,6 +994,13 @@ pub(crate) fn ago_text(then: i64, now: i64) -> String {
 impl eframe::App for LauncherApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
+        self.sync_shortcut_icons();
+        // Ctrl and plus, minus or 0 are egui's own zoom keys: take what they set, keep it within
+        // 75–300%, save it, and announce it, as the Text size setting does.
+        let zoom = ctx.zoom_factor();
+        if (zoom - self.settings.zoom).abs() > 0.001 {
+            self.set_zoom(ctx, zoom);
+        }
         self.tray_commands(ctx);
         if !self.checking && self.jobs.is_empty() && self.check_due() {
             log::line("check: scheduled check");
@@ -958,20 +1045,33 @@ impl eframe::App for LauncherApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let t = theme::Tokens::get(&ctx);
         ctx.accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label(blindcraft_core::catalog::LAUNCHER_NAME));
-        egui::Panel::top("header")
+        // The header bar, a hairline under it.
+        let header_has_search = egui::Panel::top("header")
+            .frame(egui::Frame::new().fill(t.top_bar).stroke(egui::Stroke::new(1.0, t.border_top_bar_edge)))
+            .exact_size(crate::chrome::HEADER_H)
             .resizable(false)
-            .frame(egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(14, 8)))
             .show(ui, |ui| {
                 crate::a11y::name_container(ui, "Header");
-                self.header(ui);
+                self.header(ui)
+            })
+            .inner;
+        // The footer bar. It is drawn before the page so it keeps its place at the bottom; the
+        // screen reader still reads the header, the page, then the footer (1.3.2).
+        egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin::symmetric(20, 0)))
+            .exact_size(crate::chrome::FOOTER_H.max(ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("footer-text-height"))).unwrap_or(0.0) + 18.0))
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::ContentInfo).accessibility_label("Status"), |ui| {
+                    self.footer(ui);
+                });
             });
-        // The footer is drawn last, at the bottom of the main area, so a screen reader reads the
-        // header, then the page, then the status (1.3.2), while it stays in view on screen.
-        egui::CentralPanel::default().show(ui, |ui| {
-            let footer_id = egui::Id::unique("footer-height");
-            let footer_h: f32 = ui.ctx().data(|d| d.get_temp(footer_id)).unwrap_or(96.0);
-            let main_h = (ui.available_height() - footer_h - 8.0).max(120.0);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
+            let room = ui.available_rect_before_wrap();
+            let pad = crate::chrome::side_padding(room.width());
+            let rail = egui::Rect::from_min_max(egui::pos2(room.left() + pad, room.top()), egui::pos2(room.right() - pad, room.bottom()));
             let name = match (&self.screen, self.page) {
                 (Screen::Details { .. }, _) => "App details",
                 (Screen::Settings(_), _) => "Settings",
@@ -979,35 +1079,42 @@ impl eframe::App for LauncherApp {
                 (Screen::Catalog, Page::Fonts) => "Fonts",
                 (Screen::Catalog, Page::Nightly) => "Nightly",
             };
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), main_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_min_height(main_h);
-                ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::Main).accessibility_label(name), |ui| {
-                    match self.screen.clone() {
-                        Screen::Catalog => match self.page {
-                            Page::Apps => {
-                                self.toolbar(ui);
-                                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                                    ui.add_space(6.0);
-                                    self.catalog_view(ui);
-                                });
-                            }
-                            Page::Fonts => self.fonts_page(ui),
-                            Page::Nightly => {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room).accessibility_role(egui::accesskit::Role::Main).accessibility_label(name), |ui| {
+                match self.screen.clone() {
+                    Screen::Catalog => match self.page {
+                        Page::Apps => self.apps_page(ui, room, rail, header_has_search),
+                        Page::Fonts => {
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                                if !header_has_search {
+                                    ui.add_space(16.0);
+                                    self.search_field(ui, ui.available_width());
+                                }
+                                ui.add_space(if header_has_search { 24.0 } else { 12.0 });
+                                self.fonts_page(ui);
+                            });
+                        }
+                        Page::Nightly => {
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                                ui.add_space(24.0);
                                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.nightly_page(ui));
-                            }
-                        },
-                        Screen::Details { id, tab } => self.details_page(ui, &id, tab),
-                        Screen::Settings(section) => self.settings_page(ui, section),
+                            });
+                        }
+                    },
+                    // The details panel is drawn over the Apps page.
+                    Screen::Details { id, tab } => {
+                        // The page behind the panel takes no clicks or focus, so Tab stays in the
+                        // panel (2.4.3); it is dimmed under the panel's scrim.
+                        ui.add_enabled_ui(false, |ui| self.apps_page(ui, room, rail, header_has_search));
+                        self.details_page(ui, room, &id, tab);
                     }
-                });
+                    Screen::Settings(section) => {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                            ui.add_space(20.0);
+                            self.settings_page(ui, section);
+                        });
+                    }
+                }
             });
-            ui.separator();
-            let top = ui.cursor().top();
-            ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::ContentInfo).accessibility_label("Status"), |ui| {
-                self.footer(ui);
-            });
-            let used = ui.cursor().top() - top;
-            ui.ctx().data_mut(|d| d.insert_temp(footer_id, used.max(40.0)));
         });
         self.dialogs(&ctx);
     }

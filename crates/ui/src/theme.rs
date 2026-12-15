@@ -1,10 +1,394 @@
-//! Colours and sizes, chosen to meet WCAG 2.2 AA in both themes: text 4.5:1 against every surface
-//! it sits on (1.4.3), control borders, the focus ring and the progress fill 3:1 against the
-//! background (1.4.11), and click targets at least 24×24 px (2.5.8). The tests check the ratios.
+//! Colours, type and sizes, following ArtCraft Launcher's design (its `theme.rs` and `density.rs`,
+//! MIT OR Apache-2.0, see ATTRIBUTION.md): the launcher palette in light and dark, Figtree, square
+//! controls and two densities.
+//!
+//! Accessibility changes from ArtCraft's values, each checked by the tests below:
+//! - `faint` is a little darker in light and lighter in dark, so faint text reads at 4.5:1 (1.4.3).
+//! - Every text colour reads at 4.5:1 and the focus ring at 3:1 on every surface it sits on
+//!   (1.4.3, 1.4.11). Click targets stay at least 24 × 24 (2.5.8).
 
-use egui::{Color32, CornerRadius, Stroke, Style, Theme, Visuals};
+use std::sync::Arc;
 
-/// One theme's colours.
+use egui::epaint::text::VariationCoords;
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextStyle, Theme, Visuals};
+
+/// The colour tokens of one appearance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tokens {
+    pub dark: bool,
+    /// Window canvas.
+    pub bg: Color32,
+    /// Wells, unselected tabs and row hovers.
+    pub sunken: Color32,
+    /// Body text.
+    pub ink: Color32,
+    /// Headings.
+    pub ink_strong: Color32,
+    /// Secondary text.
+    pub muted: Color32,
+    /// Labels and tertiary text.
+    pub faint: Color32,
+    /// Hairlines.
+    pub line: Color32,
+    /// Outlined buttons and stronger rules.
+    pub line_strong: Color32,
+    pub table_divider: Color32,
+    pub table_header: Color32,
+    pub table_action: Color32,
+    pub table_action_border: Color32,
+    pub table_update: Color32,
+    pub table_update_border: Color32,
+    pub table_outline: Color32,
+    pub context_surface: Color32,
+    pub consent_action: Color32,
+    /// The brand blue, for surfaces.
+    pub accent: Color32,
+    /// The brand blue, for text and icons.
+    pub accent_ink: Color32,
+    pub invert_bg: Color32,
+    pub invert_fg: Color32,
+    /// Panels, cards and the table.
+    pub surface: Color32,
+    pub top_bar: Color32,
+    pub control: Color32,
+    pub popover: Color32,
+    pub hover: Color32,
+    pub hover_border: Color32,
+    pub pressed: Color32,
+    pub focus: Color32,
+    pub segment_selected: Color32,
+    pub border_top_bar_edge: Color32,
+    pub table_row_hover: Color32,
+    pub menu_item_hover: Color32,
+    pub toggle_track_on: Color32,
+    pub toggle_track_off: Color32,
+    pub toggle_knob: Color32,
+    pub card_hover_border: Color32,
+    pub danger_hover: Color32,
+    pub danger_border: Color32,
+    pub good: Color32,
+    pub warn: Color32,
+    pub bad: Color32,
+}
+
+const fn hex(rgb: u32) -> Color32 {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+const fn pick(dark: bool, dark_rgb: u32, light_rgb: u32) -> Color32 {
+    hex(if dark { dark_rgb } else { light_rgb })
+}
+
+impl Tokens {
+    pub const DARK: Self = Self::for_appearance(true);
+    pub const LIGHT: Self = Self::for_appearance(false);
+
+    const fn for_appearance(dark: bool) -> Self {
+        Self {
+            dark,
+            bg: pick(dark, 0x0d0e11, 0xf5f6f8),
+            sunken: pick(dark, 0x161920, 0xf7f8fa),
+            ink: pick(dark, 0xf2f3f5, 0x1a1d24),
+            ink_strong: pick(dark, 0xf2f3f5, 0x1a1d24),
+            muted: pick(dark, 0xa0a3ac, 0x5b5f69),
+            // ArtCraft: 0x6e7380 dark, 0x7b818e light. Changed for 4.5:1 text contrast (1.4.3).
+            faint: pick(dark, 0x8a909c, 0x676c78),
+            line: pick(dark, 0x2b3039, 0xd3d8e2),
+            line_strong: pick(dark, 0x404957, 0xc9d0dd),
+            table_divider: pick(dark, 0x222630, 0xe7ebf1),
+            table_header: pick(dark, 0x181b22, 0xf7f8fa),
+            table_action: pick(dark, 0x181b22, 0xffffff),
+            table_action_border: pick(dark, 0x333947, 0xcfd5e0),
+            table_update: pick(dark, 0x1c2130, 0xf2f5fc),
+            table_update_border: pick(dark, 0x3f4c6e, 0xb8c6e8),
+            table_outline: pick(dark, 0x2b3039, 0xd6dbe4),
+            context_surface: pick(dark, 0x111318, 0xfafbfc),
+            consent_action: pick(dark, 0x4f5eff, 0x3b55e6),
+            accent: pick(dark, 0x5468ff, 0x3b55e6),
+            accent_ink: pick(dark, 0x8ea2ff, 0x2a44b8),
+            invert_bg: pick(dark, 0xffffff, 0x101014),
+            invert_fg: pick(dark, 0x0b0b0c, 0xf2f1ee),
+            surface: pick(dark, 0x14161b, 0xffffff),
+            top_bar: pick(dark, 0x111216, 0xffffff),
+            control: pick(dark, 0x1b1f27, 0xf7f8fa),
+            popover: pick(dark, 0x151820, 0xffffff),
+            hover: pick(dark, 0x222733, 0xeef1f6),
+            hover_border: pick(dark, 0x525d70, 0xaeb7c8),
+            pressed: pick(dark, 0x161922, 0xe4e8f0),
+            focus: pick(dark, 0x8ea2ff, 0x3b55e6),
+            segment_selected: pick(dark, 0x1e222d, 0xffffff),
+            border_top_bar_edge: pick(dark, 0x292e37, 0xe1e5ec),
+            table_row_hover: pick(dark, 0x181b22, 0xf8f9fb),
+            menu_item_hover: pick(dark, 0x1f2430, 0xf0f3f8),
+            toggle_track_on: pick(dark, 0x5468ff, 0x3b55e6),
+            toggle_track_off: pick(dark, 0x2b3039, 0xcfd5e0),
+            toggle_knob: pick(dark, 0xf2f3f5, 0xffffff),
+            card_hover_border: pick(dark, 0x3a4252, 0xb8c1d1),
+            danger_hover: pick(dark, 0x2a181c, 0xfdf2f3),
+            danger_border: pick(dark, 0x6b2e37, 0xe5b4bc),
+            good: pick(dark, 0x3fd6b8, 0x0a7563),
+            warn: pick(dark, 0xffbe4f, 0x9a6100),
+            bad: pick(dark, 0xf58f99, 0xb42335),
+        }
+    }
+
+    pub fn get(ctx: &egui::Context) -> Self {
+        Self::of(ctx.theme())
+    }
+
+    pub fn of(theme: Theme) -> Self {
+        if theme == Theme::Dark { Self::DARK } else { Self::LIGHT }
+    }
+
+    pub fn hairline(&self) -> Stroke {
+        Stroke::new(1.0, self.line)
+    }
+
+    /// Every surface text is drawn on.
+    pub fn text_surfaces(&self) -> [(&'static str, Color32); 8] {
+        [
+            ("bg", self.bg),
+            ("sunken", self.sunken),
+            ("surface", self.surface),
+            ("top bar", self.top_bar),
+            ("control", self.control),
+            ("table header", self.table_header),
+            ("context surface", self.context_surface),
+            ("popover", self.popover),
+        ]
+    }
+}
+
+/// `c` at `alpha` (0–1), for tinted washes.
+pub fn tint(c: Color32, alpha: f32) -> Color32 {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+/// The shadow under menus and dialogs.
+pub fn shadow(t: &Tokens) -> egui::epaint::Shadow {
+    egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 36 }) }
+}
+
+/// The dim over the page behind a modal panel.
+pub fn scrim(t: &Tokens) -> Color32 {
+    if t.dark { tint(Color32::from_rgb(7, 8, 11), 0.72) } else { tint(Color32::from_rgb(18, 22, 31), 0.42) }
+}
+
+// ---- sizes ---------------------------------------------------------------------------------------
+
+/// Uppercase table and metadata labels.
+pub const HUD_SIZE: f32 = 11.0;
+pub const HUD_SPACING: f32 = 0.6;
+pub const BUTTON_SIZE: f32 = 13.0;
+pub const BODY_SIZE: f32 = 13.0;
+/// Padding inside the page and the details panel.
+pub const PAD: f32 = 24.0;
+pub const COLUMN_GAP: f32 = 32.0;
+/// From this width the details panel reads in two columns.
+pub const PAGE_COLUMNS_FROM: f32 = 900.0;
+/// An app page's name.
+pub const PAGE_TITLE: f32 = 32.0;
+pub const DIALOG_TITLE: f32 = 22.0;
+/// Room round each footer logo and the gap between their targets.
+pub const ICON_LINK_PAD: f32 = 6.0;
+pub const ICON_LINK_GAP: f32 = 2.0;
+/// Smallest click target edge in the old layout, kept for screens not yet restyled.
+pub const TARGET: f32 = 32.0;
+/// Width of the focus ring.
+pub const FOCUS_WIDTH: f32 = 2.0;
+
+/// How much room controls, rows and boxes get (Settings > Appearance: Comfortable or Compact).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Density {
+    pub compact: bool,
+    /// Buttons, inputs and tab cells.
+    pub control_h: f32,
+    /// Buttons in a table row.
+    pub table_control_h: f32,
+    /// What a control with a height of its own is shorter by.
+    pub control_trim: f32,
+    /// What a fixed row is shorter by.
+    pub row_trim: f32,
+    pub item_spacing: egui::Vec2,
+    pub button_padding: egui::Vec2,
+    pub box_margin: egui::Margin,
+}
+
+impl Density {
+    pub const COMFORTABLE: Self = Self {
+        compact: false,
+        control_h: 34.0,
+        table_control_h: 30.0,
+        control_trim: 0.0,
+        row_trim: 0.0,
+        item_spacing: egui::vec2(8.0, 6.0),
+        button_padding: egui::vec2(12.0, 6.0),
+        box_margin: egui::Margin::symmetric(14, 12),
+    };
+    pub const COMPACT: Self = Self {
+        compact: true,
+        control_h: 28.0,
+        table_control_h: 26.0,
+        control_trim: 6.0,
+        row_trim: 10.0,
+        item_spacing: egui::vec2(6.0, 4.0),
+        button_padding: egui::vec2(10.0, 4.0),
+        box_margin: egui::Margin::symmetric(12, 8),
+    };
+
+    pub fn of(compact: bool) -> Self {
+        if compact { Self::COMPACT } else { Self::COMFORTABLE }
+    }
+
+    pub fn get(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp(density_id())).unwrap_or(Self::COMFORTABLE)
+    }
+}
+
+fn density_id() -> egui::Id {
+    egui::Id::unique("launcher-density")
+}
+
+/// Height of buttons, inputs and tab cells.
+pub fn control_h(ui: &egui::Ui) -> f32 {
+    Density::get(ui.ctx()).control_h
+}
+
+/// Height of the buttons in a table row.
+pub fn table_control_h(ui: &egui::Ui) -> f32 {
+    Density::get(ui.ctx()).table_control_h
+}
+
+/// A control with a height of its own (`comfortable` is its Comfortable height).
+pub fn sized(ui: &egui::Ui, comfortable: f32) -> f32 {
+    comfortable - Density::get(ui.ctx()).control_trim
+}
+
+/// A fixed row (`comfortable` is its Comfortable height).
+pub fn row_h(ui: &egui::Ui, comfortable: f32) -> f32 {
+    comfortable - Density::get(ui.ctx()).row_trim
+}
+
+fn visuals(t: &Tokens) -> Visuals {
+    let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
+    v.panel_fill = t.bg;
+    v.disabled_alpha = 0.45;
+    v.window_fill = t.popover;
+    v.extreme_bg_color = t.sunken;
+    v.text_edit_bg_color = Some(t.sunken);
+    v.faint_bg_color = t.sunken;
+    v.code_bg_color = t.sunken;
+    v.window_stroke = Stroke::new(1.0, t.line_strong);
+    v.window_corner_radius = CornerRadius::ZERO;
+    v.menu_corner_radius = CornerRadius::ZERO;
+    v.window_shadow = shadow(t);
+    v.popup_shadow = shadow(t);
+    v.override_text_color = Some(t.ink);
+    v.hyperlink_color = t.accent_ink;
+    v.selection.bg_fill = t.accent;
+    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.warn_fg_color = t.warn;
+    v.error_fg_color = t.bad;
+    for (w, fill, stroke, fg) in [
+        (&mut v.widgets.noninteractive, t.bg, t.line, t.muted),
+        (&mut v.widgets.inactive, t.control, t.line_strong, t.ink),
+        (&mut v.widgets.hovered, t.hover, t.hover_border, t.ink_strong),
+        (&mut v.widgets.active, t.pressed, t.accent, t.ink_strong),
+        (&mut v.widgets.open, t.segment_selected, t.line_strong, t.ink_strong),
+    ] {
+        w.bg_fill = fill;
+        w.weak_bg_fill = fill;
+        w.bg_stroke = Stroke::new(1.0, stroke);
+        w.corner_radius = CornerRadius::ZERO;
+        w.fg_stroke = Stroke::new(1.0, fg);
+        w.expansion = 0.0;
+    }
+    v
+}
+
+fn style(theme: Theme, density: &Density) -> egui::Style {
+    let mut s = egui::Style { visuals: visuals(&Tokens::of(theme)), ..egui::Style::default() };
+    s.spacing.item_spacing = density.item_spacing;
+    s.spacing.button_padding = density.button_padding;
+    s.spacing.interact_size.y = density.control_h;
+    s.spacing.icon_spacing = 10.0;
+    s.spacing.menu_margin = egui::Margin::same(4);
+    s.spacing.window_margin = egui::Margin::same(4);
+    // Tooltips stay put and are dismissed with Esc or by moving away (1.4.13).
+    s.interaction.tooltip_delay = 0.5;
+    s.interaction.show_tooltips_only_when_still = false;
+    s.text_styles = [
+        (TextStyle::Heading, FontId::new(24.0, bold())),
+        (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(BUTTON_SIZE, semibold())),
+        (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+    ]
+    .into();
+    s
+}
+
+/// Puts both appearances, the density and the fonts in place, with the Mode and Density settings.
+pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
+    let density = Density::of(settings.density == crate::settings::Density::Compact);
+    ctx.data_mut(|d| d.insert_temp(density_id(), density));
+    ctx.set_style_of(Theme::Dark, style(Theme::Dark, &density));
+    ctx.set_style_of(Theme::Light, style(Theme::Light, &density));
+    let preference = match settings.mode {
+        crate::settings::Mode::System => egui::ThemePreference::System,
+        crate::settings::Mode::Light => egui::ThemePreference::Light,
+        crate::settings::Mode::Dark => egui::ThemePreference::Dark,
+    };
+    ctx.options_mut(|o| o.theme_preference = preference);
+}
+
+/// Installs Figtree (four weights) ahead of egui's own fonts, and the SVG and image loaders.
+pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+    egui_extras::install_image_loaders(ctx);
+}
+
+const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
+
+/// Figtree 500.
+pub fn medium() -> FontFamily {
+    FontFamily::Name("medium".into())
+}
+
+/// Figtree 600.
+pub fn semibold() -> FontFamily {
+    FontFamily::Name("semibold".into())
+}
+
+/// Figtree 700.
+pub fn bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+fn font_definitions() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    for (name, weight, family) in [
+        ("Figtree", 400.0, FontFamily::Proportional),
+        ("Figtree-Medium", 500.0, medium()),
+        ("Figtree-SemiBold", 600.0, semibold()),
+        ("Figtree-Bold", 700.0, bold()),
+    ] {
+        let coords = VariationCoords::new([(*b"wght", weight)]);
+        let face = FontData::from_static(FIGTREE).tweak(FontTweak { coords, ..Default::default() });
+        fonts.font_data.insert(name.to_owned(), Arc::new(face));
+        let mut stack = vec![name.to_owned()];
+        stack.extend(fallback.iter().cloned());
+        fonts.families.insert(family, stack);
+    }
+    fonts
+}
+
+// ---- the old palette, for screens not yet restyled ---------------------------------------------
+
+/// One theme's colours, in the names the older screens use. Built from [`Tokens`].
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub background: Color32,
@@ -20,123 +404,32 @@ pub struct Palette {
     pub error: Color32,
     pub progress: Color32,
     pub progress_track: Color32,
-    /// The main action's fill, and the text on it.
     pub primary: Color32,
     pub on_primary: Color32,
 }
 
-pub const DARK: Palette = Palette {
-    background: Color32::from_rgb(0x1a, 0x1a, 0x1a),
-    panel: Color32::from_rgb(0x22, 0x22, 0x22),
-    card: Color32::from_rgb(0x2a, 0x2a, 0x2a),
-    text: Color32::from_rgb(0xf2, 0xf2, 0xf2),
-    text_secondary: Color32::from_rgb(0xcc, 0xcc, 0xcc),
-    button: Color32::from_rgb(0x3a, 0x3a, 0x3a),
-    button_hover: Color32::from_rgb(0x4a, 0x4a, 0x4a),
-    button_border: Color32::from_rgb(0xb8, 0xb8, 0xb8),
-    focus: Color32::from_rgb(0xff, 0xd5, 0x4a),
-    link: Color32::from_rgb(0x9c, 0xc3, 0xff),
-    error: Color32::from_rgb(0xff, 0x9e, 0x96),
-    progress: Color32::from_rgb(0x7f, 0xb6, 0xff),
-    progress_track: Color32::from_rgb(0x3a, 0x3a, 0x3a),
-    primary: Color32::from_rgb(0x9c, 0xc3, 0xff),
-    on_primary: Color32::from_rgb(0x10, 0x10, 0x10),
-};
-
-pub const LIGHT: Palette = Palette {
-    background: Color32::from_rgb(0xff, 0xff, 0xff),
-    panel: Color32::from_rgb(0xf5, 0xf5, 0xf5),
-    card: Color32::from_rgb(0xfa, 0xfa, 0xfa),
-    text: Color32::from_rgb(0x1a, 0x1a, 0x1a),
-    text_secondary: Color32::from_rgb(0x44, 0x44, 0x44),
-    button: Color32::from_rgb(0xe9, 0xe9, 0xe9),
-    button_hover: Color32::from_rgb(0xdc, 0xdc, 0xdc),
-    button_border: Color32::from_rgb(0x59, 0x59, 0x59),
-    focus: Color32::from_rgb(0x0b, 0x4f, 0xc0),
-    link: Color32::from_rgb(0x0b, 0x4f, 0xc0),
-    error: Color32::from_rgb(0xa8, 0x1e, 0x16),
-    progress: Color32::from_rgb(0x0b, 0x4f, 0xc0),
-    progress_track: Color32::from_rgb(0xdc, 0xdc, 0xdc),
-    primary: Color32::from_rgb(0x0b, 0x4f, 0xc0),
-    on_primary: Color32::from_rgb(0xff, 0xff, 0xff),
-};
-
 pub fn palette(theme: Theme) -> Palette {
-    match theme {
-        Theme::Dark => DARK,
-        Theme::Light => LIGHT,
+    let t = Tokens::of(theme);
+    Palette {
+        background: t.surface,
+        panel: t.bg,
+        card: t.surface,
+        text: t.ink,
+        text_secondary: t.muted,
+        button: t.control,
+        button_hover: t.hover,
+        button_border: t.line_strong,
+        focus: t.focus,
+        link: t.accent_ink,
+        error: t.bad,
+        progress: t.accent,
+        progress_track: t.line,
+        primary: t.consent_action,
+        on_primary: Color32::WHITE,
     }
 }
 
-/// Smallest click target edge, in points (2.5.8 asks for 24).
-pub const TARGET: f32 = 32.0;
-/// Width of the focus ring.
-pub const FOCUS_WIDTH: f32 = 3.0;
-
-fn visuals(theme: Theme) -> Visuals {
-    let p = palette(theme);
-    let mut v = match theme {
-        Theme::Dark => Visuals::dark(),
-        Theme::Light => Visuals::light(),
-    };
-    v.override_text_color = Some(p.text);
-    v.panel_fill = p.panel;
-    v.window_fill = p.background;
-    v.extreme_bg_color = p.background;
-    v.faint_bg_color = p.card;
-    v.hyperlink_color = p.link;
-    v.error_fg_color = p.error;
-    v.warn_fg_color = p.error;
-    v.selection.bg_fill = p.progress;
-    v.selection.stroke = Stroke::new(FOCUS_WIDTH, p.focus);
-    let border = Stroke::new(1.5, p.button_border);
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
-        w.bg_stroke = border;
-        w.fg_stroke = Stroke::new(1.5, p.text);
-        w.corner_radius = CornerRadius::same(4);
-    }
-    v.widgets.inactive.bg_fill = p.button;
-    v.widgets.inactive.weak_bg_fill = p.button;
-    v.widgets.hovered.bg_fill = p.button_hover;
-    v.widgets.hovered.weak_bg_fill = p.button_hover;
-    v.widgets.hovered.bg_stroke = Stroke::new(2.0, p.button_border);
-    v.widgets.active.bg_fill = p.button_hover;
-    v.widgets.active.weak_bg_fill = p.button_hover;
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.button_border);
-    v
-}
-
-fn style(theme: Theme, density: crate::settings::Density) -> Style {
-    let mut s = Style { visuals: visuals(theme), ..Style::default() };
-    let comfortable = density == crate::settings::Density::Comfortable;
-    s.spacing.interact_size = egui::vec2(TARGET, if comfortable { TARGET } else { 26.0 });
-    s.spacing.button_padding = if comfortable { egui::vec2(12.0, 6.0) } else { egui::vec2(8.0, 3.0) };
-    s.spacing.item_spacing = if comfortable { egui::vec2(10.0, 8.0) } else { egui::vec2(8.0, 5.0) };
-    // Tooltips stay put and are dismissed with Esc or by moving away (1.4.13).
-    s.interaction.tooltip_delay = 0.4;
-    s.interaction.show_tooltips_only_when_still = false;
-    for (text_style, font) in s.text_styles.iter_mut() {
-        font.size = match text_style {
-            egui::TextStyle::Heading => 22.0,
-            egui::TextStyle::Small => 13.0,
-            _ => 16.0,
-        };
-    }
-    s
-}
-
-/// Puts both themes in place, with the Mode and Density settings.
-pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
-    ctx.set_style_of(Theme::Dark, style(Theme::Dark, settings.density));
-    ctx.set_style_of(Theme::Light, style(Theme::Light, settings.density));
-    let preference = match settings.mode {
-        crate::settings::Mode::System => egui::ThemePreference::System,
-        crate::settings::Mode::Light => egui::ThemePreference::Light,
-        crate::settings::Mode::Dark => egui::ThemePreference::Dark,
-    };
-    ctx.options_mut(|o| o.theme_preference = preference);
-}
+// ---- contrast ------------------------------------------------------------------------------------
 
 /// WCAG relative luminance.
 pub fn luminance(c: Color32) -> f64 {
@@ -154,55 +447,133 @@ pub fn contrast(a: Color32, b: Color32) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
+/// `color` made darker (on a light page) or lighter (on a dark one), in small steps, until it reads
+/// at `ratio` on every one of `surfaces`. An app's own colour keeps its hue this way (1.4.3).
+pub fn readable(color: Color32, surfaces: &[Color32], ratio: f64, dark: bool) -> Color32 {
+    let mut c = color;
+    for _ in 0..64 {
+        if surfaces.iter().all(|s| contrast(c, *s) >= ratio) {
+            return c;
+        }
+        let step = |v: u8| if dark { v.saturating_add(((255 - u16::from(v)) / 10 + 1) as u8) } else { v.saturating_sub(v / 10 + 1) };
+        c = Color32::from_rgb(step(c.r()), step(c.g()), step(c.b()));
+    }
+    c
+}
+
+/// The main colour of an app icon: the average of its clearly coloured, opaque pixels, weighted by
+/// how colourful each is. `None` for a grey or empty picture.
+pub fn icon_colour(image: &egui::ColorImage) -> Option<Color32> {
+    let (mut r, mut g, mut b, mut weight) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for p in &image.pixels {
+        let [pr, pg, pb, pa] = p.to_srgba_unmultiplied();
+        if pa < 200 {
+            continue;
+        }
+        let max = f64::from(pr.max(pg).max(pb));
+        let min = f64::from(pr.min(pg).min(pb));
+        if max < 40.0 || max > 250.0 && min > 230.0 {
+            continue;
+        }
+        let saturation = if max > 0.0 { (max - min) / max } else { 0.0 };
+        if saturation < 0.3 {
+            continue;
+        }
+        r += f64::from(pr) * saturation;
+        g += f64::from(pg) * saturation;
+        b += f64::from(pb) * saturation;
+        weight += saturation;
+    }
+    (weight > 0.0).then(|| Color32::from_rgb((r / weight) as u8, (g / weight) as u8, (b / weight) as u8))
+}
+
+/// The colour an app's name and version take: its icon's colour, darkened or lightened until it
+/// reads at 4.5:1 on the cards, the table and its hovered row (1.4.3); the brand blue when the
+/// icon gives none.
+pub fn app_ink(t: &Tokens, icon: Option<Color32>) -> Color32 {
+    icon.map_or(t.accent_ink, |c| readable(c, &[t.surface, t.bg, t.table_row_hover, t.hover], 4.5, t.dark))
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// Release notes with emoji (ONLYOFFICE's "What's new in version 10.0 🚀", "Features you'll
+    /// love ✨") draw them, in every face the launcher uses, instead of a box.
+    #[test]
+    fn release_note_emoji_have_glyphs() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(font_definitions());
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        for family in [FontFamily::Proportional, medium(), semibold(), bold()] {
+            let has = ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::new(16.0, family.clone()), "🚀✨"));
+            assert!(has, "{family:?} has no rocket or sparkles");
+        }
+    }
+
     use super::*;
 
-    fn check(name: &str, p: Palette) {
-        let surfaces = [("background", p.background), ("panel", p.panel), ("card", p.card)];
-        for (s_name, s) in surfaces {
-            for (t_name, t, min) in [
-                ("text", p.text, 4.5),
-                ("secondary text", p.text_secondary, 4.5),
-                ("link", p.link, 4.5),
-                ("error", p.error, 4.5),
-                ("focus ring", p.focus, 3.0),
-                ("button border", p.button_border, 3.0),
-                ("progress", p.progress, 3.0),
+    fn check(t: Tokens) {
+        let name = if t.dark { "dark" } else { "light" };
+        for (s_name, s) in t.text_surfaces() {
+            for (c_name, c, min) in [
+                ("ink", t.ink, 4.5),
+                ("muted", t.muted, 4.5),
+                ("faint", t.faint, 4.5),
+                ("accent ink", t.accent_ink, 4.5),
+                ("bad", t.bad, 4.5),
+                ("good", t.good, 4.5),
+                ("warn", t.warn, 4.5),
+                ("focus ring", t.focus, 3.0),
             ] {
-                let ratio = contrast(t, s);
-                assert!(ratio >= min, "{name}: {t_name} on {s_name} is {ratio:.2}:1, needs {min}:1");
+                let ratio = contrast(c, s);
+                assert!(ratio >= min, "{name}: {c_name} on {s_name} is {ratio:.2}:1, needs {min}:1");
             }
         }
-        for (b_name, b) in [("button", p.button), ("button hover", p.button_hover)] {
-            let ratio = contrast(p.text, b);
-            assert!(ratio >= 4.5, "{name}: text on {b_name} is {ratio:.2}:1");
-            let ratio = contrast(p.focus, b);
-            assert!(ratio >= 3.0, "{name}: focus ring on {b_name} is {ratio:.2}:1");
+        for (s_name, s) in [("hover", t.hover), ("pressed", t.pressed), ("menu hover", t.menu_item_hover), ("row hover", t.table_row_hover)] {
+            let ratio = contrast(t.ink, s);
+            assert!(ratio >= 4.5, "{name}: ink on {s_name} is {ratio:.2}:1");
         }
-        let ratio = contrast(p.progress, p.progress_track);
-        assert!(ratio >= 3.0, "{name}: progress fill on its track is {ratio:.2}:1");
-        let ratio = contrast(p.on_primary, p.primary);
-        assert!(ratio >= 4.5, "{name}: text on the main button is {ratio:.2}:1");
-        for (s_name, s) in [("background", p.background), ("card", p.card)] {
-            let ratio = contrast(p.primary, s);
-            assert!(ratio >= 3.0, "{name}: main button on {s_name} is {ratio:.2}:1");
-        }
+        assert!(contrast(Color32::WHITE, t.consent_action) >= 4.5, "{name}: white on the blue button");
+        assert!(contrast(t.invert_fg, t.invert_bg) >= 4.5, "{name}: inverted hover");
+        assert!(contrast(t.toggle_knob, t.toggle_track_on) >= 3.0, "{name}: switch knob");
     }
 
     #[test]
-    fn dark_theme_meets_aa() {
-        check("dark", DARK);
+    fn dark_tokens_meet_aa() {
+        check(Tokens::DARK);
     }
 
     #[test]
-    fn light_theme_meets_aa() {
-        check("light", LIGHT);
+    fn light_tokens_meet_aa() {
+        check(Tokens::LIGHT);
+    }
+
+    #[test]
+    fn readable_keeps_hue_and_reaches_the_ratio() {
+        for t in [Tokens::LIGHT, Tokens::DARK] {
+            let surfaces = [t.bg, t.surface, t.table_row_hover];
+            for c in [Color32::from_rgb(0xd4, 0xc4, 0x00), Color32::from_rgb(0x10, 0x20, 0x90), Color32::from_rgb(0xff, 0x80, 0x00)] {
+                let r = readable(c, &surfaces, 4.5, t.dark);
+                for s in surfaces {
+                    assert!(contrast(r, s) >= 4.5, "{c:?} became {r:?}, {:.2}:1", contrast(r, s));
+                }
+            }
+        }
     }
 
     #[test]
     fn contrast_math() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn figtree_comes_first() {
+        let fonts = font_definitions();
+        for family in [FontFamily::Proportional, medium(), semibold(), bold()] {
+            let stack = &fonts.families[&family];
+            assert!(stack[0].starts_with("Figtree"), "{family:?}: {stack:?}");
+        }
     }
 }

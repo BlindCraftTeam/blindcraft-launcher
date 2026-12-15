@@ -65,6 +65,7 @@ fn still_there(record: &Record, flatpaks: &[(String, String, bool)]) -> bool {
         How::Unpacked { executable, .. } => executable.is_file(),
         How::WindowsInstaller { executable, .. } => executable.as_ref().is_none_or(|e| e.is_file()),
         How::MacApp { bundle } => bundle.is_dir(),
+        How::SystemPackage { manager, package, .. } => crate::install::system::is_installed(manager, package),
     }
 }
 

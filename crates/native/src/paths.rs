@@ -33,9 +33,28 @@ pub fn cache_dir() -> PathBuf {
     data_dir().join("cache")
 }
 
-/// Downloads in progress and finished downloads waiting to be installed.
+static DOWNLOADS_FOLDER: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Downloads in progress and finished downloads waiting to be installed: in the launcher's own
+/// folder, or in a folder of the launcher's own inside the one chosen in Settings › Storage.
 pub fn downloads_dir() -> PathBuf {
-    data_dir().join("downloads")
+    match DOWNLOADS_FOLDER.read().ok().and_then(|f| f.clone()) {
+        Some(chosen) => chosen.join("BlindCraft Launcher downloads"),
+        None => data_dir().join("downloads"),
+    }
+}
+
+/// Sets the folder the downloads go inside (Settings › Storage › Installer cache); `None` for the
+/// launcher's own folder. [`crate::system::move_download_cache`] moves what is already there.
+pub fn set_downloads_folder(folder: Option<PathBuf>) {
+    if let Ok(mut f) = DOWNLOADS_FOLDER.write() {
+        *f = folder.filter(|p| !p.as_os_str().is_empty());
+    }
+}
+
+/// Whether the downloads go in a folder the person chose.
+pub fn downloads_folder_is_custom() -> bool {
+    DOWNLOADS_FOLDER.read().map(|f| f.is_some()).unwrap_or(false)
 }
 
 /// The record of what the launcher installed.
@@ -57,8 +76,47 @@ pub fn set_install_folder(folder: Option<PathBuf>) {
     }
 }
 
+/// Whether the Install folder setting names a folder of the person's own.
+pub fn has_install_folder() -> bool {
+    install_folder().is_some()
+}
+
 fn install_folder() -> Option<PathBuf> {
     INSTALL_FOLDER.read().ok().and_then(|f| f.clone())
+}
+
+static FOR_EVERYONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets whether new apps are installed for everyone on this computer (Windows and macOS), which
+/// asks for an administrator password, rather than for this user only.
+pub fn set_install_for_everyone(on: bool) {
+    FOR_EVERYONE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether new apps are installed for everyone on this computer.
+pub fn install_for_everyone() -> bool {
+    FOR_EVERYONE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// macOS: where `.app` bundles go: `/Applications` for everyone, else `~/Applications`.
+pub fn mac_applications_dir() -> PathBuf {
+    if install_for_everyone() { PathBuf::from("/Applications") } else { user_applications_dir() }
+}
+
+/// Windows: `%ProgramFiles%\BlindCraft`, where zip builds for everyone are unpacked.
+pub fn windows_all_users_programs_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from).join("BlindCraft")
+}
+
+/// Windows: the Start menu folder every user sees, for shortcuts of apps installed for everyone.
+pub fn windows_common_start_menu_dir() -> PathBuf {
+    std::env::var_os("ProgramData")
+        .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("BlindCraft")
 }
 
 /// Linux: apps unpacked from a tar.gz, `<data>/apps/<id>/<version>/` (or the Install folder).

@@ -113,6 +113,79 @@ fn from_raw(raw: ReleaseJson) -> Release {
     }
 }
 
+/// The tag github.com's `https://github.com/{repo}/releases/latest` points at: its `Location`
+/// is `https://github.com/{repo}/releases/tag/{tag}`. `None` for anywhere else (a sign-in page
+/// of a captive portal, a filtering proxy's notice, the release list of a repo with no release).
+pub fn tag_from_redirect(location: &str, repo: &str) -> Option<String> {
+    let prefix = format!("https://github.com/{repo}/releases/tag/");
+    let tag = location.strip_prefix(&prefix).or_else(|| {
+        // github.com may send the owner's or repo's name in another case.
+        let lower = location.to_ascii_lowercase();
+        lower.starts_with(&prefix.to_ascii_lowercase()).then(|| &location[prefix.len()..])
+    })?;
+    let tag = tag.split(['?', '#']).next()?.trim_end_matches('/');
+    let tag = percent_decode(tag);
+    (!tag.is_empty() && !tag.contains('/')).then_some(tag)
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The lines of a `SHA256SUMS.txt` (`<64 hex>  <file name>`, the name optionally after `*`), as
+/// (file name, hex lower-cased). Lines that aren't that are left out.
+pub fn parse_sha256sums(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (hex, name) = line.trim().split_once(char::is_whitespace)?;
+            let name = name.trim().trim_start_matches('*').trim();
+            let ok = hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) && !name.is_empty() && !name.contains('/');
+            ok.then(|| (name.to_string(), hex.to_ascii_lowercase()))
+        })
+        .collect()
+}
+
+/// A release read from github.com's pages instead of the API: its tag, and the files its
+/// `SHA256SUMS.txt` lists, each with its checksum (sizes aren't known this way). With no sums,
+/// it has no files: the version is shown, and the download is left to its release page.
+pub fn release_from_pages(repo: &str, tag: &str, sums: &[(String, String)]) -> Release {
+    let encoded = tag.replace('%', "%25").replace('#', "%23").replace('?', "%3F").replace(' ', "%20");
+    let assets = sums
+        .iter()
+        .map(|(name, hex)| Asset {
+            name: name.clone(),
+            size: 0,
+            download_url: format!("https://github.com/{repo}/releases/download/{encoded}/{}", name.replace(' ', "%20")),
+            sha256: Some(hex.clone()),
+        })
+        .collect();
+    Release {
+        version: Version::parse(tag),
+        tag: tag.to_string(),
+        name: tag.to_string(),
+        notes: String::new(),
+        page_url: format!("https://github.com/{repo}/releases/tag/{encoded}"),
+        published_at: String::new(),
+        prerelease: false,
+        assets,
+    }
+}
+
 /// `sha256:<64 hex>` → the hex, lower-cased. Anything else (another algorithm, bad length) → None.
 fn sha256_from_digest(digest: &str) -> Option<String> {
     let hex = digest.strip_prefix("sha256:")?;
@@ -140,6 +213,30 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_release_redirect_names_the_tag() {
+        let repo = "BlindCraftTeam/ScanCraft";
+        assert_eq!(tag_from_redirect("https://github.com/BlindCraftTeam/ScanCraft/releases/tag/v0.1.0", repo).as_deref(), Some("v0.1.0"));
+        assert_eq!(tag_from_redirect("https://github.com/blindcraftteam/scancraft/releases/tag/v0.2.0", repo).as_deref(), Some("v0.2.0"));
+        assert_eq!(tag_from_redirect("https://github.com/nvaccess/nvda/releases/tag/release-2026.3.2", "nvaccess/nvda").as_deref(), Some("release-2026.3.2"));
+        assert_eq!(tag_from_redirect("https://github.com/BlindCraftTeam/ScanCraft/releases", repo), None, "no release yet");
+        assert_eq!(tag_from_redirect("https://portal.example/login", repo), None);
+    }
+
+    #[test]
+    fn sums_become_files_with_checksums() {
+        let hex = "ab".repeat(32);
+        let text = format!("{hex}  scancraft-0.1.0-linux-x86_64.tar.gz\n{hex} *ScanCraft Setup.exe\nnot a line\n{}  short\n", "ab".repeat(10));
+        let sums = parse_sha256sums(&text);
+        assert_eq!(sums.len(), 2);
+        let r = release_from_pages("BlindCraftTeam/ScanCraft", "v0.1.0", &sums);
+        assert_eq!(r.version_text(), "0.1.0");
+        assert_eq!(r.assets[0].download_url, "https://github.com/BlindCraftTeam/ScanCraft/releases/download/v0.1.0/scancraft-0.1.0-linux-x86_64.tar.gz");
+        assert_eq!(r.assets[1].download_url, "https://github.com/BlindCraftTeam/ScanCraft/releases/download/v0.1.0/ScanCraft%20Setup.exe");
+        assert_eq!(r.assets[0].sha256.as_deref(), Some(hex.as_str()));
+        assert!(release_from_pages("a/b", "v1", &[]).assets.is_empty());
+    }
 
     #[test]
     fn digests() {

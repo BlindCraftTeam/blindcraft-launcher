@@ -26,8 +26,11 @@ pub(crate) fn parse(text: &str, base: &str) -> (Vec<Block>, Vec<Picture>) {
     let mut pictures = Vec::new();
     let mut paragraph = String::new();
     let mut code: Option<String> = None;
-    let flush = |paragraph: &mut String, blocks: &mut Vec<Block>| {
-        let p = paragraph.trim().to_string();
+    // A paragraph is kept as written until it ends, so a picture whose description runs over
+    // several lines is still found whole, and left out of the text.
+    let flush = |paragraph: &mut String, blocks: &mut Vec<Block>, pictures: &mut Vec<Picture>| {
+        collect_pictures(paragraph, base, pictures);
+        let p = clean_inline(paragraph).split_whitespace().collect::<Vec<_>>().join(" ");
         if !p.is_empty() {
             blocks.push(Block::Paragraph(p));
         }
@@ -38,7 +41,7 @@ pub(crate) fn parse(text: &str, base: &str) -> (Vec<Block>, Vec<Picture>) {
             match code.take() {
                 Some(c) => blocks.push(Block::Code(c.trim_end().to_string())),
                 None => {
-                    flush(&mut paragraph, &mut blocks);
+                    flush(&mut paragraph, &mut blocks, &mut pictures);
                     code = Some(String::new());
                 }
             }
@@ -49,15 +52,15 @@ pub(crate) fn parse(text: &str, base: &str) -> (Vec<Block>, Vec<Picture>) {
             c.push('\n');
             continue;
         }
-        collect_pictures(raw, base, &mut pictures);
         let line = clean_inline(raw);
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            flush(&mut paragraph, &mut blocks);
+        if raw.trim().is_empty() {
+            flush(&mut paragraph, &mut blocks, &mut pictures);
             continue;
         }
         if trimmed.starts_with('#') {
-            flush(&mut paragraph, &mut blocks);
+            flush(&mut paragraph, &mut blocks, &mut pictures);
+            collect_pictures(raw, base, &mut pictures);
             let level = trimmed.chars().take_while(|c| *c == '#').count();
             let title = trimmed[level..].trim().to_string();
             if !title.is_empty() {
@@ -75,13 +78,15 @@ pub(crate) fn parse(text: &str, base: &str) -> (Vec<Block>, Vec<Picture>) {
                 (digits > 0 && trimmed[digits..].starts_with(". ")).then(|| trimmed[digits + 2..].to_string())
             });
         if let Some(item) = item {
-            flush(&mut paragraph, &mut blocks);
+            flush(&mut paragraph, &mut blocks, &mut pictures);
+            collect_pictures(raw, base, &mut pictures);
             blocks.push(Block::Item(item));
             continue;
         }
         if trimmed.starts_with('|') || trimmed.chars().all(|c| matches!(c, '-' | '|' | ':' | ' ')) {
             // Tables and rules: kept as plain lines.
-            flush(&mut paragraph, &mut blocks);
+            flush(&mut paragraph, &mut blocks, &mut pictures);
+            collect_pictures(raw, base, &mut pictures);
             let cells: Vec<&str> = trimmed.split('|').map(str::trim).filter(|c| !c.is_empty() && !c.chars().all(|ch| ch == '-' || ch == ':')).collect();
             if !cells.is_empty() {
                 blocks.push(Block::Paragraph(cells.join(" · ")));
@@ -91,9 +96,9 @@ pub(crate) fn parse(text: &str, base: &str) -> (Vec<Block>, Vec<Picture>) {
         if !paragraph.is_empty() {
             paragraph.push(' ');
         }
-        paragraph.push_str(trimmed);
+        paragraph.push_str(raw.trim());
     }
-    flush(&mut paragraph, &mut blocks);
+    flush(&mut paragraph, &mut blocks, &mut pictures);
     (blocks, pictures)
 }
 
@@ -248,5 +253,15 @@ mod tests {
         assert_eq!(blocks[5], Block::Item("First".into()));
         assert_eq!(blocks[6], Block::Code("cargo build".into()));
         assert_eq!(pictures, vec![Picture { alt: "The main window".into(), url: "https://raw.githubusercontent.com/o/r/HEAD/docs/shot.png".into() }]);
+    }
+
+    #[test]
+    fn a_picture_described_over_several_lines_is_left_out_of_the_text() {
+        let text = "Intro.\n\n![The window: a tab,\nthe text \"Hello.\" and a status line\nreading Page 1.](docs/a.png)\n\nA print document.\n";
+        let (blocks, pictures) = parse(text, "https://raw.githubusercontent.com/o/r/HEAD/");
+        assert_eq!(blocks, vec![Block::Paragraph("Intro.".into()), Block::Paragraph("A print document.".into())]);
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(pictures[0].url, "https://raw.githubusercontent.com/o/r/HEAD/docs/a.png");
+        assert!(pictures[0].alt.starts_with("The window: a tab, the text"), "{:?}", pictures[0].alt);
     }
 }

@@ -19,6 +19,8 @@ pub fn is_running(record: &Record) -> bool {
         }
         How::WindowsInstaller { executable: Some(exe), .. } => windows_image_running(exe),
         How::WindowsInstaller { executable: None, .. } => false,
+        How::SystemPackage { executable: Some(exe), .. } => any_process_from(exe),
+        How::SystemPackage { executable: None, .. } => false,
         How::MacApp { bundle } => {
             let exe_dir = bundle.join("Contents").join("MacOS");
             util::run("pgrep", &["-f", &exe_dir.to_string_lossy()]).is_ok_and(|r| r.success)
@@ -28,7 +30,7 @@ pub fn is_running(record: &Record) -> bool {
 
 /// Linux: a process whose program is `path` or lies under it (`/proc/<pid>/exe`).
 fn any_process_from(path: &Path) -> bool {
-    if util::in_flatpak() {
+    if util::in_flatpak() && util::host_reachable() {
         // The sandbox's /proc shows only its own processes: ask the host.
         return util::run("pgrep", &["-f", &path.to_string_lossy()]).is_ok_and(|r| r.success);
     }
