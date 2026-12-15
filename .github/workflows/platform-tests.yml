@@ -1,8 +1,12 @@
-# Installs, checks, measures, moves and removes a stand-in app through the launcher's own install
-# code (crates/native/examples/platform_check.rs) on the systems a developer's machine usually
-# isn't: Ubuntu (.deb and tar.gz), Fedora (.rpm), Windows (zip for you and for everyone), macOS
-# (zip for you, disk image for everyone), and inside the launcher's own Flatpak (sandbox-only
-# mode, and installing a Flatpak bundle).
+# 1. The launcher installing other apps: installs, checks, measures, moves and removes a stand-in
+#    app through the launcher's own install code (crates/native/examples/platform_check.rs) on
+#    Ubuntu (.deb and tar.gz), Fedora (.rpm), Windows (zip for you and for everyone), macOS (zip
+#    for you, disk image for everyone), and inside the launcher's own Flatpak (sandbox-only mode,
+#    and installing a Flatpak bundle).
+# 2. The launcher's own installers: builds every one as the release does (release.yml), installs
+#    each as a person would, starts the installed launcher and checks it answers (as an MCP
+#    server, which needs no screen: .github/scripts/mcp-check.sh), and removes it. The Linux
+#    packages are also installed through the launcher's own install code.
 #
 # The stand-in packages are made here from a system program (true, whoami.exe), so nothing is
 # downloaded from anyone else. Runs on a push to a test/ branch, or by hand.
@@ -158,6 +162,7 @@ jobs:
         run: cat "$RUNNER_TEMP"/*/logs/*.log || true
 
   flatpak:
+    needs: release-builds
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -171,12 +176,15 @@ jobs:
         run: rustup update stable --no-self-update && rustup default stable
       - name: Build the test program
         run: cargo build --locked -p blindcraft-native --example platform_check
-      - name: Build the launcher's Flatpak
+      - uses: actions/download-artifact@v4
+        with:
+          name: flatpak
+          path: release
+      - name: The release's Flatpak
         run: |
-          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
-            --repo=build-flatpak/repo build-flatpak/build packaging/flatpak/io.github.BlindCraftTeam.Launcher.yml
-          flatpak build-bundle build-flatpak/repo launcher-test.flatpak io.github.BlindCraftTeam.Launcher \
-            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          cp release/*.flatpak launcher-test.flatpak
+          # Its runtime, as a person installing it gets it from Flathub.
+          flatpak install --user --noninteractive flathub org.freedesktop.Platform//26.08
       - name: A Flatpak bundle, installed for this user
         run: |
           cp launcher-test.flatpak bc-test-app-1.0.0-linux-x86_64.flatpak
@@ -191,40 +199,56 @@ jobs:
           tar -C "$t/tgz" -czf "$t/bc-test-app-1.0.0-linux-x86_64.tar.gz" bc-test-app-1.0.0
           dbus-run-session -- flatpak run --no-talk-name=org.freedesktop.Flatpak --env=BLINDCRAFT_LAUNCHER_DATA="$t/data" \
             --command="$t/platform_check" io.github.BlindCraftTeam.Launcher "$t/bc-test-app-1.0.0-linux-x86_64.tar.gz" --expect-sandbox
+      - name: The launcher started from its Flatpak
+        run: dbus-run-session -- sh .github/scripts/mcp-check.sh flatpak run io.github.BlindCraftTeam.Launcher
       - name: The launcher's log
         if: always()
         run: cat "$RUNNER_TEMP"/*/logs/*.log "$HOME"/.local/share/bc-test/data/logs/*.log || true
 
-  launcher-rpm:
-    # The launcher's own .rpm, made as the release makes it (release.yml, packaging/rpm).
+  release-builds:
+    # Every installer, built exactly as a release builds them.
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+
+  launcher-deb:
+    needs: release-builds
     runs-on: ubuntu-24.04
-    container: rockylinux:9
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'debian:stable']
+    container: ${{ matrix.image }}
     steps:
       - name: Tools
         run: |
-          dnf install -y gcc rpm-build git
+          apt-get update && apt-get install -y gcc git curl ca-certificates
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
-      - name: Build
-        run: cargo build --release --locked -p blindcraft-launcher
-      - name: Make the .rpm
-        run: |
-          sh packaging/rpm/build.sh
-          rpm -qip dist/*.rpm
-          rpm -qp --requires dist/*.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: launcher-rpm
-          path: dist/*.rpm
+          name: debian
+          path: release
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: The launcher's .deb through the launcher's own install code (as root)
+        run: |
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/deb" target/debug/examples/platform_check "$(ls "$PWD"/release/*.deb)"
+      - name: The launcher's .deb installed as a person would, started, removed
+        run: |
+          apt-get install -y "$(ls "$PWD"/release/*.deb)"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/run" sh .github/scripts/mcp-check.sh /usr/bin/blindcraft-launcher
+          test -f /usr/share/applications/io.github.BlindCraftTeam.Launcher.desktop
+          apt-get remove -y blindcraft-launcher
+          test ! -e /usr/bin/blindcraft-launcher
+          echo "$(date +%H:%M:%S) ok: removed on ${{ matrix.image }}"
 
-  launcher-rpm-installs:
-    # The launcher's .rpm installed on Fedora (dnf) and openSUSE (zypper): through the launcher's
-    # own install code, then as a person installs it, and the installed launcher started.
-    needs: launcher-rpm
+  launcher-rpm:
+    needs: release-builds
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -233,10 +257,12 @@ jobs:
             image: fedora:latest
             tools: dnf install -y gcc git tar
             install: dnf install -y
+            remove: dnf remove -y
           - system: opensuse
             image: opensuse/tumbleweed
             tools: zypper --non-interactive install gcc git tar gzip curl
             install: zypper --non-interactive install --allow-unsigned-rpm
+            remove: zypper --non-interactive remove
     container: ${{ matrix.image }}
     steps:
       - name: Tools
@@ -247,23 +273,110 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: launcher-rpm
-          path: dist
+          name: rpm
+          path: release
       - name: Build the test program
         run: cargo build --locked -p blindcraft-native --example platform_check
       - name: The launcher's .rpm through the launcher's own install code (as root)
-        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/rpm" target/debug/examples/platform_check "$(ls "$PWD"/dist/*.rpm)"
-      - name: The launcher's .rpm installed as a person would, then started
+        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/rpm" target/debug/examples/platform_check "$(ls "$PWD"/release/*.rpm)"
+      - name: The launcher's .rpm installed as a person would, started, removed
         run: |
-          ${{ matrix.install }} "$(ls "$PWD"/dist/*.rpm)"
-          printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"platform-tests","version":"1"}}}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/run" timeout 60 /usr/bin/blindcraft-launcher --mcp > answers.txt
-          cat answers.txt
-          grep -q '"protocolVersion"' answers.txt
-          grep -q '"install_app"' answers.txt
-          echo "$(date +%H:%M:%S) ok: the installed launcher started on ${{ matrix.system }} and answered"
-      - name: The launcher's log
-        if: always()
-        run: cat "$RUNNER_TEMP"/*/logs/*.log || true
+          ${{ matrix.install }} "$(ls "$PWD"/release/*.rpm)"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/run" sh .github/scripts/mcp-check.sh /usr/bin/blindcraft-launcher
+          test -f /usr/share/applications/io.github.BlindCraftTeam.Launcher.desktop
+          ${{ matrix.remove }} blindcraft-launcher
+          test ! -e /usr/bin/blindcraft-launcher
+          echo "$(date +%H:%M:%S) ok: removed on ${{ matrix.system }}"
+
+  launcher-arch:
+    needs: release-builds
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed git rust
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: arch
+          path: release
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: The launcher's Arch package through the launcher's own install code (as root)
+        run: BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/arch" target/debug/examples/platform_check "$(ls "$PWD"/release/*.pkg.tar.zst)"
+      - name: The launcher's Arch package installed as a person would, started, removed
+        run: |
+          pacman -U --noconfirm "$(ls "$PWD"/release/*.pkg.tar.zst)"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/run" sh .github/scripts/mcp-check.sh /usr/bin/blindcraft-launcher
+          test -f /usr/share/applications/io.github.BlindCraftTeam.Launcher.desktop
+          pacman -R --noconfirm blindcraft-launcher
+          test ! -e /usr/bin/blindcraft-launcher
+          echo "$(date +%H:%M:%S) ok: removed"
+
+  launcher-windows:
+    needs: release-builds
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: release
+      - name: The launcher's installer, run silently as a person's would run, started, uninstalled
+        shell: pwsh
+        run: |
+          function ok($what) { Write-Output "$(Get-Date -Format HH:mm:ss) ok: $what" }
+          $setup = (Get-ChildItem release\*-setup.exe).FullName
+          Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\BlindCraft Launcher"
+          $exe = "$dir\blindcraft-launcher.exe"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BlindCraft Launcher.lnk"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BlindCraftLauncher'
+          if (-not (Test-Path $exe)) { throw "the program isn't at $exe" }; ok "the program is at $exe"
+          if (-not (Test-Path $lnk)) { throw "no Start menu entry at $lnk" }; ok "the Start menu entry is there"
+          if (-not (Test-Path $key)) { throw "not listed in Installed apps" }; ok "it is listed in Installed apps as $((Get-ItemProperty $key).DisplayName) $((Get-ItemProperty $key).DisplayVersion)"
+          $env:BLINDCRAFT_LAUNCHER_DATA = "$env:RUNNER_TEMP\run"
+          $ask = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"platform-tests","version":"1"}}}', '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+          $answers = ($ask | & $exe --mcp) -join "`n"
+          Write-Output $answers
+          if ($answers -notmatch '"protocolVersion"' -or $answers -notmatch '"install_app"') { throw "the installed launcher didn't answer" }
+          ok "the installed launcher started and answered"
+          Start-Process -FilePath "$dir\Uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
+          Remove-Item "$dir\Uninstall.exe" -ErrorAction SilentlyContinue
+          if (Test-Path $exe) { throw "the program is still there" }
+          if (Test-Path $lnk) { throw "the Start menu entry is still there" }
+          if (Test-Path $key) { throw "still listed in Installed apps" }
+          ok "uninstalled: program, Start menu entry and Installed apps listing gone"
+
+  launcher-macos:
+    needs: release-builds
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: release
+      - name: Build the test program
+        run: cargo build --locked -p blindcraft-native --example platform_check
+      - name: The launcher's disk image through the launcher's own install code, for you and for everyone
+        timeout-minutes: 5
+        run: |
+          dmg="$(ls "$PWD"/release/*.dmg)"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/me" target/debug/examples/platform_check "$dmg"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/everyone" target/debug/examples/platform_check "$dmg" --everyone
+      - name: The launcher's disk image installed as a person would, started, removed
+        timeout-minutes: 5
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$(ls "$PWD"/release/*.dmg)"
+          ditto "$RUNNER_TEMP/dmg/BlindCraft Launcher.app" "/Applications/BlindCraft Launcher.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          BLINDCRAFT_LAUNCHER_DATA="$RUNNER_TEMP/run" sh .github/scripts/mcp-check.sh "/Applications/BlindCraft Launcher.app/Contents/MacOS/blindcraft-launcher"
+          rm -rf "/Applications/BlindCraft Launcher.app"
+          test ! -e "/Applications/BlindCraft Launcher.app"
+          echo "$(date +%H:%M:%S) ok: removed"

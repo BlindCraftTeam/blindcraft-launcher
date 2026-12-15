@@ -4,11 +4,14 @@
 #   (made as a draft when it doesn't exist yet).
 # - Running it by hand builds them all as downloadable workflow files; give a release tag to
 #   attach them to that release too.
+# - The platform tests (platform-tests.yml) run it to build them all as the release does, then
+#   install and start each one; nothing is attached to a release then.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  workflow_call:
   workflow_dispatch:
     inputs:
       release_tag:
