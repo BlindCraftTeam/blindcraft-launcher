@@ -53,7 +53,8 @@ pub fn move_support(record: &Record) -> MoveSupport {
         }
         How::Flatpak { .. } => MoveSupport::No("Flatpak keeps this copy, so the launcher can't move it."),
         How::SystemPackage { .. } => MoveSupport::No("Your system's package tool keeps this copy, so the launcher can't move it."),
-        How::WindowsInstaller { .. } | How::MacApp { .. } => MoveSupport::No("The system's installer keeps this copy, so the launcher can't move it."),
+        How::WindowsInstaller { .. } => MoveSupport::No("The system's installer keeps this copy, so the launcher can't move it."),
+        How::MacApp { .. } => MoveSupport::No("Apps stay in an Applications folder, where macOS looks for them."),
     }
 }
 

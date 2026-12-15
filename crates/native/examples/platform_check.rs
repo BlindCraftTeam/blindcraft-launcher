@@ -156,11 +156,16 @@ fn run() -> Result<(), String> {
             let moved = storage::move_app(&record, &target).map_err(|e| format!("move failed: {e}"))?;
             step(format!("moved: {}", moved.how.describe()));
             present(&moved.how, moved.shortcut.as_deref())?;
-            if let (Some(s), How::Unpacked { executable, .. }) = (&moved.shortcut, &moved.how)
-                && s.extension().is_some_and(|e| e == "desktop")
-            {
-                let text = std::fs::read_to_string(s).map_err(|e| e.to_string())?;
-                check(text.contains(&*executable.to_string_lossy()), "its menu entry points at the new place")?;
+            if let (Some(s), How::Unpacked { executable, .. }) = (&moved.shortcut, &moved.how) {
+                if s.extension().is_some_and(|e| e == "desktop") {
+                    let text = std::fs::read_to_string(s).map_err(|e| e.to_string())?;
+                    check(text.contains(&*executable.to_string_lossy()), "its menu entry points at the new place")?;
+                } else if s.extension().is_some_and(|e| e == "lnk") {
+                    let script = format!("(New-Object -ComObject WScript.Shell).CreateShortcut({}).TargetPath", util::powershell_quote(&s.to_string_lossy()));
+                    let target = util::run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script]).map_err(|e| e.to_string())?;
+                    step(format!("its shortcut opens {}", target.stdout.trim()));
+                    check(Path::new(target.stdout.trim()) == executable.as_path(), "its Start menu shortcut opens the program in the new place")?;
+                }
             }
             gone(&record.how, None)?;
             record = moved;
