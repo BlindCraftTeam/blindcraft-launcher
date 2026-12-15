@@ -71,10 +71,11 @@ fn pacman_requires_local_sig(policy: &str) -> bool {
     !recognized || required
 }
 
-/// The system package kind this computer can install, if any: its family's, when polkit and the
-/// family's tools are there and the system isn't an image-based (ostree) one.
+/// The system package kind this computer can install, if any: its family's, when polkit (or
+/// running as root already) and the family's tools are there and the system isn't an image-based
+/// (ostree) one.
 pub fn system_kind() -> Option<PackageKind> {
-    if util::in_flatpak() || system_tool("pkexec").is_none() || Path::new("/run/ostree-booted").exists() {
+    if util::in_flatpak() || (system_tool("pkexec").is_none() && !is_root()) || Path::new("/run/ostree-booted").exists() {
         return None;
     }
     let os = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
