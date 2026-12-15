@@ -47,7 +47,7 @@ argument `--mcp`.
 
     claude mcp add blindcraft-launcher -- flatpak run io.github.BlindCraftTeam.Launcher --mcp
 
-**The .deb and Arch packages**: the program is `/usr/bin/blindcraft-launcher`.
+**The .deb, .rpm and Arch packages**: the program is `/usr/bin/blindcraft-launcher`.
 
 **Windows**: the command is the installed `blindcraft-launcher.exe` with the argument `--mcp`:
 

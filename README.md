@@ -13,10 +13,31 @@ Every screen works with screen readers (Orca, NVDA, Narrator and VoiceOver) and 
 - Gives each app a details page with its overview, pictures and their descriptions, release notes and installation facts.
 - Has a Fonts page for the Google Fonts and Noto fonts shared with the Craft apps, with search, filters, favourites, install and remove.
 - Offers Beta and Nightly builds, installed beside the stable copy.
+- Installs your system's own kind of package (`.deb`, `.rpm` or Arch package) when an app publishes one, through your system's password prompt, one at a time.
+- Settings in the ArtCraft Launcher style: Appearance (mode, logo, density, text size, icon size, your own app icons), Storage (room each app takes, free room on the disk, moving an app to another folder) and more.
+- Works with AI assistants as an MCP server.
 - Has a tray icon, update notifications, start at login, and updates itself.
 - Announces every result through its status line. Every dialog starts on its safest button and closes with Esc.
 
 ## Getting it
+
+Download the file for your system from the [latest release](https://github.com/BlindCraftTeam/blindcraft-launcher/releases/latest):
+
+| System | File | How to install |
+|---|---|---|
+| Linux (any) | `blindcraft-launcher-<version>-linux-x86_64.flatpak` | `flatpak install --user blindcraft-launcher-<version>-linux-x86_64.flatpak` |
+| Debian, Ubuntu | `blindcraft-launcher_<version>_amd64.deb` | `sudo apt install ./blindcraft-launcher_<version>_amd64.deb` |
+| Fedora, Red Hat, Rocky, Alma | `blindcraft-launcher-<version>-1.x86_64.rpm` | `sudo dnf install ./blindcraft-launcher-<version>-1.x86_64.rpm` |
+| openSUSE | `blindcraft-launcher-<version>-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./blindcraft-launcher-<version>-1.x86_64.rpm` |
+| Arch Linux | `blindcraft-launcher-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U blindcraft-launcher-<version>-1-x86_64.pkg.tar.zst` |
+| Windows | `blindcraft-launcher-<version>-windows-x86_64-setup.exe` | Open it and follow the installer. It installs for your user only. |
+| macOS | `blindcraft-launcher-<version>-macos-universal.dmg` | Open it and drag BlindCraft Launcher to Applications. The first time, open it with right-click > Open. |
+
+`SHA256SUMS.txt` in each release lists the SHA-256 of every file.
+
+The launcher updates itself. A launcher installed from a `.deb`, `.rpm` or Arch package updates through your system's package tool, and a Flatpak through Flatpak.
+
+### Building it yourself
 
 Build it with Rust 1.90 or newer:
 
@@ -33,14 +54,13 @@ To start it in the tray without opening the window, run it with `--background`.
 
 ## Using it
 
-The window has three pages: Apps, Fonts and Nightly. Tab moves between controls, Enter or Space uses them, and Esc closes dialogs and menus.
+The window has the Apps and Fonts pages, and a Nightly page while Nightly builds are on. Tab moves between controls, Enter or Space uses them, and Esc closes dialogs and menus.
 
 Each app has one main button that says what it will do: Install, Update to a version, Open, or Coming soon when the app has no release yet. Its "More actions" menu holds release notes, choosing a version, pinning, reinstalling and uninstalling, and links to the app's pages.
 
 Settings has these sections, listed at its left: General, Updates, Appearance, Storage, Fonts and Advanced. A card at the right of each section tells you more about it.
 
 - **General** has the tray and Start at login switches, and "Runtime & folders": where the launcher runs from and keeps its settings and logs.
-
 - **Updates** sets how often the launcher checks, whether updates install themselves, and the release channel. Beside it, "What's new" shows the release notes of the launcher version you are running.
 - **Appearance** sets the mode (match the system, light or dark), the logo in the header, density, text size (75% to 300%; Ctrl and plus or minus do the same) and the size of app icons on the cards. A live preview shows each choice as you make it. Under "Custom app icons" you can give any BlindCraft app a picture of your own (PNG, ICO, JPEG or BMP), and with "Update app shortcuts" on, the menu entry or Start menu shortcut the launcher made for that app shows it too.
 - **Storage** shows the downloads cache, the folders for installed apps and for the installer cache (each can be changed with your system's folder dialog), how much room each installed app takes and in total, and the free room on the disk. **Move** moves an app the launcher unpacked (tar.gz, AppImage, zip) to another folder and points its menu entry or shortcut there; Flatpaks, system packages and installer programs stay where their installer put them.
@@ -65,7 +85,7 @@ Most apps are installed for your user only, with no administrator password. On L
 | Windows | Installer (`.exe`), Windows Installer package (`.msi`), zip | Installers run as usual; `.msi` packages for you only or for everyone; zips go in `%LOCALAPPDATA%\Programs\BlindCraft` (for you) or `%ProgramFiles%\BlindCraft` (for everyone), with a Start menu entry |
 | macOS | Disk image (`.dmg`), zip | `~/Applications` (for you) or `/Applications` (for everyone) |
 
-On Windows and macOS, Settings › Install folder › "Install new apps for" chooses **Only me** (the default, no password) or **Everyone on this computer**, which asks for an administrator's permission. Apps already installed stay where they are, and an installer program (`setup.exe`) asks its own question about who it is for.
+On Windows and macOS, Settings › Storage › "Install new apps for" chooses **Only me** (the default, no password) or **Everyone on this computer**, which asks for an administrator's permission. Apps already installed stay where they are, and an installer program (`setup.exe`) asks its own question about who it is for.
 
 System packages come first only when the launcher itself is installed normally. Run as a Flatpak it prefers Flatpaks, and run as an AppImage it prefers AppImages. A launcher Flatpak that can't reach the system outside its sandbox installs the tar.gz builds into its own folder and runs them inside the sandbox, each with a `home` folder of its own for its settings, kept across updates. Image-based systems such as Fedora Silverblue don't take system packages, so they get the next kind on the list.
 
@@ -104,11 +124,7 @@ A project without a release is listed as "Coming soon". A project with no build 
 | Windows | `%LOCALAPPDATA%\BlindCraft Launcher` |
 | macOS | `~/Library/Application Support/BlindCraft Launcher` |
 
-That folder holds `settings.json`, the list of installed apps (`installed.json`), downloads in progress, saved replies from GitHub, and the log (`logs/blindcraft-launcher.log`). The log has a timestamped line for every step. Settings has "Open the log folder" and "Copy diagnostics" buttons for bug reports.
-
-## GitHub's limit
-
-Without signing in, GitHub answers 60 requests an hour. The launcher saves each reply and asks GitHub only whether it has changed, and those questions don't count against the limit. If the limit is reached, the launcher shows the saved list and says when the next check can run.
+That folder holds `settings.json`, the list of installed apps (`installed.json`), downloads in progress, saved replies from GitHub, and the log (`logs/blindcraft-launcher.log`). The log has a timestamped line for every step. For bug reports, Settings › General has "Open logs", and Settings › Advanced › "Diagnostics & backup" has "Copy diagnostics".
 
 ## For developers
 
@@ -120,6 +136,8 @@ The code is a Cargo workspace:
 | `crates/native` | GitHub requests, downloads and checks, installing, finding installed apps, opening them, and the log. |
 | `crates/ui` | The window, built with egui and AccessKit. |
 | `apps/blindcraft-launcher` | The program itself, with the tray icon and notifications. |
+| `packaging` | The Flatpak, `.deb`, `.rpm`, Arch, Windows (NSIS) and macOS builds. `.github/workflows/release.yml` builds them all for a release. |
+| `.github/workflows/platform-tests.yml` | Tests on GitHub's machines: installs, starts and removes every launcher installer, and runs `crates/native/examples/platform_check.rs` on Ubuntu, Fedora, Windows, macOS and in the Flatpak. |
 
 Run the tests with:
 

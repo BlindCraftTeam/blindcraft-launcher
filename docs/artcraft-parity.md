@@ -67,9 +67,12 @@ Unread / All, Mark all read, each: View announcement, Dismiss; "No announcements
   Downloads cache (size, Clear cache) · Open folders.
 - Advanced: Proxy · Nightly builds · Reset the launcher · Diagnostics & backup (Copy diagnostics, Export
   settings…, Open logs).
-- About: launcher version, Quit.
+- About: launcher version, Quit. (BlindCraft Launcher shows the launcher's version and What's new in
+  Settings › Updates.)
 - Per system: Install new apps as (format), "Updates always use the format an app was installed with."
 
 ## ArtCraft-only parts
-Fonts page (Craft Font Manager), Extensions page (craft.ing), MCP connections, API & Local Models,
-Nightly / Developer builds channel, 15 interface languages, community apps, custom app icons.
+Extensions page (craft.ing), API & Local Models, 15 interface languages, community apps.
+
+BlindCraft Launcher has its own Fonts page (the Google Fonts and Noto fonts shared with the Craft
+apps), its own MCP server (`blindcraft-launcher --mcp`), Nightly builds, and custom app icons.
