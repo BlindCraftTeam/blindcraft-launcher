@@ -344,11 +344,11 @@ jobs:
           if (-not (Test-Path $lnk)) { throw "no Start menu entry at $lnk" }; ok "the Start menu entry is there"
           if (-not (Test-Path $key)) { throw "not listed in Installed apps" }; ok "it is listed in Installed apps as $((Get-ItemProperty $key).DisplayName) $((Get-ItemProperty $key).DisplayVersion)"
           $env:BLINDCRAFT_LAUNCHER_DATA = "$env:RUNNER_TEMP\run"
-          $ask = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"platform-tests","version":"1"}}}', '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-          $answers = ($ask | & $exe --mcp) -join "`n"
-          Write-Output $answers
-          if ($answers -notmatch '"protocolVersion"' -or $answers -notmatch '"install_app"') { throw "the installed launcher didn't answer" }
-          ok "the installed launcher started and answered"
+          # Started with its input and output piped straight to it, as MCP clients (Claude
+          # Desktop, Claude Code) start it; PowerShell's own pipe doesn't connect to a windowed
+          # program's input.
+          python .github/scripts/mcp-check.py $exe
+          if ($LASTEXITCODE -ne 0) { throw "the installed launcher didn't answer" }
           Start-Process -FilePath "$dir\Uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
           Remove-Item "$dir\Uninstall.exe" -ErrorAction SilentlyContinue
           if (Test-Path $exe) { throw "the program is still there" }

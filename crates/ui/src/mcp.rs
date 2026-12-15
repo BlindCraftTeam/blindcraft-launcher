@@ -524,7 +524,13 @@ pub fn run() {
     let mut stdout = std::io::stdout().lock();
     eprintln!("BlindCraft Launcher MCP server ready (stdio).");
     for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
+        let line = match line {
+            Ok(line) => line,
+            Err(e) => {
+                log::line(format!("mcp: the input could not be read: {e}"));
+                break;
+            }
+        };
         if line.trim().is_empty() {
             continue;
         }
