@@ -88,6 +88,20 @@ fn gone(how: &How, shortcut: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
+/// What the launcher's `main` does first as a Flatpak (`use_host_folders`): the person's own
+/// `~/.local/share` and `~/.config`, not the sandbox's private ones.
+fn use_host_folders() {
+    if std::env::var_os("FLATPAK_ID").is_none() {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
+    // SAFETY: first thing in main, before any other thread exists.
+    unsafe {
+        std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+    }
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let file = PathBuf::from(args.first().ok_or("usage: platform_check <package file> [--everyone] [--expect-sandbox]")?);
@@ -111,6 +125,15 @@ fn run() -> Result<(), String> {
     let record = install::install(&app, "1.0.0", &file, info, None).map_err(|e| format!("install failed: {e}"))?;
     step(format!("installed: {}", record.how.describe()));
     present(&record.how, record.shortcut.as_deref())?;
+    // On Linux, the menu reads ~/.local/share/applications: a menu entry anywhere else (the
+    // Flatpak's private folder) would never show up.
+    if os == blindcraft_core::Os::Linux
+        && let Some(s) = record.shortcut.as_deref()
+        && let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+        && std::env::var_os("XDG_DATA_HOME").is_none_or(|d| PathBuf::from(d) == home.join(".local/share"))
+    {
+        check(s.starts_with(home.join(".local/share/applications")), "its menu entry is where the desktop's menu reads")?;
+    }
     if everyone {
         let shared = match &record.how {
             How::Unpacked { folder, .. } => folder.starts_with(paths::windows_all_users_programs_dir()),
@@ -153,6 +176,7 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    use_host_folders();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

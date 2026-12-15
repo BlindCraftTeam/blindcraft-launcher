@@ -187,28 +187,30 @@ fn own_folder(exe: &Path) -> Option<&Path> {
     folder.parent().and_then(Path::parent).map(|_| folder)
 }
 
-/// A system package's installed size, from its package tool.
+/// A system package's installed size: what its package tool records, or, where it records none
+/// (a .deb without `Installed-Size`) and for pacman (which writes it in the system's language),
+/// the sizes of the package's own files added up.
 fn package_size(manager: &str, package: &str) -> Option<u64> {
-    match manager {
+    let recorded = match manager {
         // dpkg gives KiB.
-        "apt" => {
-            let ran = util::run("dpkg-query", &["-W", "-f=${Installed-Size}", package]).ok()?;
-            ran.success.then(|| ran.stdout.trim().parse::<u64>().ok().map(|kib| kib * 1024)).flatten()
-        }
-        "dnf" | "zypper" | "rpm" => {
-            let ran = util::run("rpm", &["-q", "--qf", "%{SIZE}", package]).ok()?;
-            ran.success.then(|| ran.stdout.trim().parse().ok()).flatten()
-        }
-        // pacman writes its size in the system's language; the package's files say the same.
-        "pacman" => {
-            let files = crate::install::system::package_files(manager, package);
-            if files.is_empty() {
-                return None;
-            }
-            Some(files.iter().filter_map(|f| std::fs::symlink_metadata(f).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
-        }
+        "apt" => util::run("dpkg-query", &["-W", "-f=${Installed-Size}", package])
+            .ok()
+            .filter(|r| r.success)
+            .and_then(|r| r.stdout.trim().parse::<u64>().ok())
+            .map(|kib| kib * 1024),
+        "dnf" | "zypper" | "rpm" => util::run("rpm", &["-q", "--qf", "%{SIZE}", package]).ok().filter(|r| r.success).and_then(|r| r.stdout.trim().parse().ok()),
         _ => None,
+    };
+    recorded.filter(|b| *b > 0).or_else(|| files_size(manager, package))
+}
+
+/// The sizes of a package's own files, added up.
+fn files_size(manager: &str, package: &str) -> Option<u64> {
+    let files = crate::install::system::package_files(manager, package);
+    if files.is_empty() {
+        return None;
     }
+    Some(files.iter().filter_map(|f| std::fs::symlink_metadata(f).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
 }
 
 #[cfg(test)]
