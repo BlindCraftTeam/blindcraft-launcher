@@ -76,7 +76,7 @@ jobs:
     steps:
       - name: Tools
         run: |
-          dnf install -y gcc rpm-build git
+          dnf install -y gcc rpm-build git tar
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
