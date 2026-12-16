@@ -94,6 +94,9 @@ fn main() {
         None
     };
     let mut first = true;
+    // OpenGL first, as everywhere; wgpu (Direct3D on Windows) if this computer has no OpenGL 2,
+    // such as a virtual machine or a Windows without a graphics driver.
+    let mut renderer = blindcraft_ui::Renderer::Glow;
     loop {
         let (w_rx, w_tx, w_wake, w_waker, w_closed) = (rx.clone(), tx.clone(), wake.clone(), waker.clone(), closed_to_tray.clone());
         let w_tray = linux_tray.clone();
@@ -122,8 +125,20 @@ fn main() {
                 keep_alive: tray.map(|t| Box::new(t) as Box<dyn std::any::Any>),
             }
         };
-        if let Err(e) = blindcraft_ui::run(start, background && first) {
-            log::line(format!("the window could not be opened: {e}"));
+        if let Err(e) = blindcraft_ui::run(start, background && first, renderer) {
+            log::line(format!("the window could not be opened with {renderer}: {e}"));
+            if renderer == blindcraft_ui::Renderer::Glow {
+                renderer = blindcraft_ui::Renderer::Wgpu;
+                log::line("window: trying again with wgpu");
+                continue;
+            }
+            blindcraft_native::alert::error(
+                "BlindCraft Launcher can't open its window",
+                &format!(
+                    "BlindCraft Launcher could not open its window on this computer, with OpenGL or with Direct3D, Vulkan or Metal.\n\n{e}\n\nUpdating the computer's graphics driver may help. The details are in {}.",
+                    log::path().display()
+                ),
+            );
             std::process::exit(1);
         }
         first = false;

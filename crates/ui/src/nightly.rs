@@ -8,7 +8,7 @@ use crate::catalog::Place;
 
 impl LauncherApp {
     pub(crate) fn nightly_page(&mut self, ui: &mut Ui) {
-        a11y::heading(ui, "Nightly builds", 2);
+        a11y::heading(ui, "Nightly builds", 1);
         a11y::text(ui, "Each app's newest pre-release, installed beside the stable copy with its own folder. Stable updates stay unchanged.");
         let ctx = ui.ctx().clone();
         let ids: Vec<String> = self.catalog.apps.iter().map(|a| a.app.id.clone()).collect();
@@ -60,9 +60,13 @@ impl LauncherApp {
                 if a11y::button(ui, &format!("Open {name}"), "").clicked() {
                     self.open_app(&id);
                 }
-                if a11y::button(ui, &format!("Uninstall {name}…"), "").clicked() {
+                let r = a11y::button(ui, &format!("Uninstall {name}…"), "");
+                let back = crate::app::FocusTarget::Named(format!("nightly-uninstall:{id}"));
+                self.take_focus(&back, &r);
+                if r.clicked() {
                     self.dialog = Some(crate::app::Dialog::ConfirmUninstall(id.clone()));
                     self.dialog_opened = false;
+                    self.dialog_return = Some(back);
                 }
             }
             None => {

@@ -117,7 +117,18 @@ pub struct Ran {
 /// Runs a program and waits for it, logging the command and how it ended.
 pub fn run(program: &str, args: &[&str]) -> io::Result<Ran> {
     crate::log::line(format!("run: {program} {}", args.join(" ")));
-    let out = command(program).args(args).stdin(std::process::Stdio::null()).output()?;
+    let mut command = command(program);
+    // The launcher has no console: without this, Windows opens a console window for each helper
+    // program it runs here (reg, tasklist, powershell), which flashes up and takes focus from
+    // where the person was, so a screen reader announces it (2.4.3, 3.2.1). Only for helpers
+    // whose output the launcher reads; apps it opens keep their own windows.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = command.args(args).stdin(std::process::Stdio::null()).output()?;
     let ran = Ran {
         success: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),

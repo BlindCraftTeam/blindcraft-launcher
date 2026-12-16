@@ -514,6 +514,13 @@ impl NodeWrapper<'_> {
         if self.supports_value() {
             interfaces.insert(Interface::Value);
         }
+        // BlindCraft Launcher patch: AT-SPI Table and TableCell (see table.rs).
+        if crate::table::supports_table(self.0) {
+            interfaces.insert(Interface::Table);
+        }
+        if crate::table::supports_table_cell(self.0) {
+            interfaces.insert(Interface::TableCell);
+        }
         interfaces
     }
 
@@ -802,6 +809,15 @@ impl PlatformNode {
         for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
     {
         self.resolve_with_context(|node, _, _| f(node))
+    }
+
+    /// BlindCraft Launcher patch: [`Self::resolve`], for the Table and
+    /// TableCell interfaces implemented in table.rs.
+    pub(crate) fn resolve_node<F, T>(&self, f: F) -> Result<T>
+    where
+        for<'a> F: FnOnce(NodeRef<'a>) -> Result<T>,
+    {
+        self.resolve(f)
     }
 
     fn resolve_for_selection<F, T>(&self, f: F) -> Result<T>

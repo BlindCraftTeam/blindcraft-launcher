@@ -13,6 +13,8 @@ mod custom_icons;
 mod details;
 mod dialogs;
 mod fonts;
+mod keys;
+mod nvda_page;
 pub mod icon;
 mod icons;
 mod markdown;
@@ -26,18 +28,31 @@ pub mod theme;
 mod widgets;
 
 pub use app::{background_check, Hooks, LauncherApp, Page, TrayCommand};
+pub use eframe::Renderer;
 
-/// Window options: a title that says what this is, a size that fits the list, and a small
-/// minimum so the window reflows rather than scrolls sideways (1.4.10).
+/// Window options: a title that says what this is; it opens at 800 by 600 and is never smaller
+/// (the owner, 2026-12-15).
 pub fn native_options() -> eframe::NativeOptions {
+    // egui sizes the window in its own points, which grow with the text size: divided by the text
+    // size the launcher starts at, it opens at 800 by 600 screen pixels at any text size, instead
+    // of opening (at 300%) at 2400 by 1800 and shrinking a moment later.
+    let settings = settings::Settings::load();
+    let system = if settings.follow_system_text { blindcraft_native::appearance::read().text_scale } else { 1.0 };
+    let zoom = (settings.zoom * system).max(0.25);
+    let size = [800.0 / zoom, 600.0 / zoom];
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(blindcraft_core::catalog::LAUNCHER_NAME)
             .with_app_id("io.github.BlindCraftTeam.Launcher")
-            .with_inner_size([760.0, 640.0])
-            .with_min_inner_size([320.0, 320.0])
+            .with_inner_size(size)
+            // Never smaller than 800 by 600 (the owner, 2026-12-15): a saved 320 by 320 brought it back tiny.
+            .with_min_inner_size(size)
             .with_icon(std::sync::Arc::new(icon::window_icon())),
-        persist_window: true,
+        // Not restored from the last run: a size saved while the window was away in the tray (320
+        // by 320, the minimum) brought it back tiny. eframe still reads a size saved before, so
+        // the hook puts 800 by 600 back after it.
+        persist_window: false,
+        window_builder: Some(Box::new(move |builder| builder.with_inner_size(size))),
         ..Default::default()
     }
 }
@@ -45,10 +60,12 @@ pub fn native_options() -> eframe::NativeOptions {
 /// Runs one window until it closes. `start` runs once the window exists, on the main thread
 /// (where the tray must be made on Windows and macOS), and returns the hooks; `background`
 /// starts the window minimized when there is a tray.
-pub fn run(start: impl FnOnce(&egui::Context) -> Hooks + 'static, background: bool) -> eframe::Result {
+/// `renderer` is OpenGL (glow) unless that failed on this computer: then wgpu, which uses
+/// Direct3D on Windows, where Windows draws in software even with no graphics driver.
+pub fn run(start: impl FnOnce(&egui::Context) -> Hooks + 'static, background: bool, renderer: eframe::Renderer) -> eframe::Result {
     eframe::run_native(
         blindcraft_core::catalog::LAUNCHER_NAME,
-        native_options(),
+        eframe::NativeOptions { renderer, ..native_options() },
         Box::new(move |cc| {
             let hooks = start(&cc.egui_ctx);
             if background && hooks.has_tray {

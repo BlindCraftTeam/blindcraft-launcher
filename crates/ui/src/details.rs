@@ -78,7 +78,8 @@ impl LauncherApp {
         // The page behind, dimmed; a click on it closes the panel.
         let mut close = false;
         egui::Area::new(egui::Id::unique("details-scrim")).order(egui::Order::Middle).fixed_pos(area.min).constrain(false).show(&ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(area.size(), Sense::click());
+            // Clickable, but not a Tab stop: an invisible control nobody can see focus on (2.4.7).
+            let (rect, resp) = ui.allocate_exact_size(area.size(), Sense::CLICK);
             ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::scrim(&t));
             ui.ctx().accesskit_node_builder(resp.id, |node| node.set_hidden());
             close = resp.clicked();
@@ -103,6 +104,8 @@ impl LauncherApp {
                 ui.set_min_size(panel.size());
                 ui.set_max_size(panel.size());
                 crate::a11y::region(ui, Role::Dialog, &format!("App details: {}", entry.app.name));
+                // Modal: the screen reader keeps to the panel (4.1.2).
+                ui.ctx().accesskit_node_builder(ui.unique_id(), |node| node.set_modal());
                 let painter = ui.painter();
                 painter.add(theme::shadow(&t).as_shape(panel, CornerRadius::ZERO));
                 painter.rect_filled(panel, CornerRadius::ZERO, t.surface);
@@ -110,13 +113,15 @@ impl LauncherApp {
                 let interior = panel.shrink(1.0);
                 ui.scope_builder(UiBuilder::new().max_rect(interior), |ui| {
                     ui.set_clip_rect(interior);
-                    let footer_h = 64.0;
+                    // The links' row grows to two lines or more when they don't fit on one (1.4.4).
+                    let footer_id = egui::Id::unique("details-footer-height");
+                    let footer_h = ui.ctx().data(|d| d.get_temp::<f32>(footer_id)).unwrap_or(64.0).max(64.0);
                     let body_h = (interior.height() - footer_h).max(1.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("details-scroll", id.to_string(), tab as u8))
-                        .max_height(body_h)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                    // One scroll area for every tab: changing tabs keeps the tabs (and the focused
+                    // one) where they are, so focus isn't lost (2.4.3). A keyboard user can scroll
+                    // it from its Tab stop after the contents (2.1.1).
+                    let area = egui::ScrollArea::vertical().id_salt(("details-scroll", id.to_string())).max_height(body_h).auto_shrink([false, false]);
+                    widgets::keyboard_scroll(ui, area, &format!("{} details", entry.app.name), |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 8.0;
                             self.details_hero(ui, &entry, (previous.as_deref(), next.as_deref()), wide, &t);
@@ -134,9 +139,9 @@ impl LauncherApp {
                     // The links, under a hairline along the bottom.
                     let top = interior.bottom() - footer_h;
                     ui.painter().hline(interior.x_range(), top + 0.5, t.hairline());
-                    let bar = Rect::from_min_max(pos2(interior.left() + PAD, top), pos2(interior.right() - PAD, interior.bottom()));
-                    let mut links = ui.new_child(UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                    links.spacing_mut().item_spacing.x = 8.0;
+                    let bar = Rect::from_min_max(pos2(interior.left() + PAD, top + 14.0), pos2(interior.right() - PAD, interior.bottom()));
+                    let mut links = ui.new_child(UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true)));
+                    links.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                     let issues = format!("{}/issues", entry.app.repo_url());
                     for (text, label, url) in [
                         ("GitHub ↗", format!("{} on GitHub", entry.app.name), entry.app.repo_url()),
@@ -148,6 +153,11 @@ impl LauncherApp {
                         if r.clicked() {
                             self.open_target(&url);
                         }
+                    }
+                    let needed = links.min_rect().height() + 28.0;
+                    if (needed.max(64.0) - footer_h).abs() > 0.5 {
+                        links.ctx().data_mut(|d| d.insert_temp(footer_id, needed));
+                        links.ctx().request_repaint();
                     }
                 });
             });
@@ -170,14 +180,14 @@ impl LauncherApp {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 widgets::hud(ui, "App details", t.faint);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Close first in the tab order, then the apps either side.
-                    let size = theme::control_h(ui);
-                    let r = widgets::square(ui, widgets::Mark::Drawn(widgets::Glyph::Close), widgets::Tone::Raised, false, size);
-                    let r = widgets::name_button(ui, r, "Close (Esc)");
-                    self.take_focus(&FocusTarget::Named("details-top".into()), &r);
-                    if r.clicked() {
-                        self.close_details(&id);
+                // Previous app, next app, then Close: in the order they are seen (2.4.3). Focus
+                // still starts on Close when the panel opens ("details-top").
+                widgets::right_aligned(ui, "details-top-buttons", |ui| {
+                    if let (Some(previous), _) = around {
+                        let name = self.app_name(previous);
+                        if step_button(ui, true, &format!("Previous app: {name}"), t) {
+                            self.open_details(previous);
+                        }
                     }
                     if let (_, Some(next)) = around {
                         let name = self.app_name(next);
@@ -185,11 +195,12 @@ impl LauncherApp {
                             self.open_details(next);
                         }
                     }
-                    if let (Some(previous), _) = around {
-                        let name = self.app_name(previous);
-                        if step_button(ui, true, &format!("Previous app: {name}"), t) {
-                            self.open_details(previous);
-                        }
+                    let size = theme::control_h(ui);
+                    let r = widgets::square(ui, widgets::Mark::Drawn(widgets::Glyph::Close), widgets::Tone::Raised, false, size);
+                    let r = widgets::name_button(ui, r, "Close (Esc)");
+                    self.take_focus(&FocusTarget::Named("details-top".into()), &r);
+                    if r.clicked() {
+                        self.close_details(&id);
                     }
                 });
             });
@@ -218,7 +229,7 @@ impl LauncherApp {
                 });
                 if wide {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.allocate_ui_with_layout(vec2(action_w, theme::control_h(ui)), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.allocate_ui_with_layout(vec2(action_w, theme::control_h(ui)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             self.hero_actions(ui, entry, action_w);
                         });
                     });
@@ -226,7 +237,7 @@ impl LauncherApp {
             });
             if !wide {
                 ui.add_space(14.0);
-                ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::control_h(ui)), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::control_h(ui)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let w = ui.available_width();
                     self.hero_actions(ui, entry, w);
                 });
@@ -240,23 +251,32 @@ impl LauncherApp {
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, t.hairline());
     }
 
-    /// The main button with Pin and "…", in a right-to-left `ui` `width` wide; or the transfer.
+    /// The main button, Pin and "…", left to right in a `ui` `width` wide; or the transfer. Made
+    /// in the order they are seen, so Tab and the screen reader meet the main button first.
     fn hero_actions(&mut self, ui: &mut Ui, entry: &AppRelease, width: f32) {
         let id = entry.app.id.clone();
         let size = theme::control_h(ui);
         if self.jobs.contains_key(&id) {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.transfer_controls(ui, entry, width));
+            self.transfer_controls(ui, entry, width);
             return;
         }
         ui.spacing_mut().item_spacing.x = 8.0;
-        self.more_menu(ui, entry, Place::Details, size);
+        let pin_shown = !self.settings.hidden.contains(&id);
+        let squares = size + 8.0 + if pin_shown { size + 8.0 } else { 0.0 };
+        let rest = (width - squares).max(120.0);
+        self.details_primary(ui, entry, rest);
         let pinned = self.settings.is_pinned(&id);
         let label = if pinned { format!("Unpin {}", entry.app.name) } else { format!("Pin {} to top", entry.app.name) };
-        if !self.settings.hidden.contains(&id) && widgets::pin_button(ui, pinned, &label, size).clicked() {
-            self.toggle_pin(&id);
+        if pin_shown {
+            let r = widgets::pin_button(ui, pinned, &label, size);
+            // Pinning moves the app in the list, so focus is kept on the button by name.
+            self.take_focus(&FocusTarget::Named(format!("pin:{id}")), &r);
+            if r.clicked() {
+                self.toggle_pin(&id);
+                self.focus = Some(FocusTarget::Named(format!("pin:{id}")));
+            }
         }
-        let rest = (ui.available_width()).max(120.0);
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.details_primary(ui, entry, rest));
+        self.more_menu(ui, entry, Place::Details, size);
     }
 
     /// Overview, Gallery (when the README has pictures), Release notes and Manage, as joined tabs.
@@ -316,7 +336,9 @@ impl LauncherApp {
                     .into_iter()
                     .skip_while(|b| matches!(b, markdown::Block::Heading(_, t) if t.eq_ignore_ascii_case(&entry.app.name)))
                     .collect();
-                markdown::show(ui, &blocks, 3);
+                if let Some(url) = markdown::show(ui, &blocks, 3, false) {
+                    self.open_target(&url);
+                }
             }
             Some(Readme::Failed(e)) => {
                 ui.add(egui::Label::new(RichText::new(&entry.app.description).size(14.5).color(t.ink)).wrap());
@@ -394,7 +416,9 @@ impl LauncherApp {
         } else {
             let base = format!("https://raw.githubusercontent.com/{}/HEAD/", entry.app.repo);
             let (blocks, _) = markdown::parse(&r.notes, &base);
-            markdown::show(ui, &blocks, 4);
+            if let Some(url) = markdown::show(ui, &blocks, 4, true) {
+                self.open_target(&url);
+            }
         }
     }
 
@@ -424,7 +448,8 @@ impl LauncherApp {
                 Some(PictureState::Ready(texture)) => {
                     let size = texture.size_vec2();
                     let scale = (width / size.x).min(1.0);
-                    let r = ui.add(egui::Image::new((texture.id(), size * scale)).alt_text(alt.clone()).sense(Sense::click()));
+                    // Clickable with the mouse; the Enlarge button below is the one Tab stop for it (2.4.3).
+                    let r = ui.add(egui::Image::new((texture.id(), size * scale)).alt_text(alt.clone()).sense(Sense::CLICK));
                     if r.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
                         self.dialog = Some(Dialog::Picture { id: entry.app.id.clone(), index: i });
                         self.dialog_opened = false;
@@ -467,7 +492,9 @@ impl LauncherApp {
         } else {
             let base = format!("https://raw.githubusercontent.com/{}/HEAD/", entry.app.repo);
             let (blocks, _) = markdown::parse(&r.notes, &base);
-            markdown::show(ui, &blocks, 4);
+            if let Some(url) = markdown::show(ui, &blocks, 4, true) {
+                self.open_target(&url);
+            }
         }
         ui.add_space(8.0);
         let page = r.page_url.clone();
@@ -485,9 +512,13 @@ impl LauncherApp {
         let ctx = ui.ctx().clone();
         let heading = |ui: &mut Ui, text: &str| {
             let r = ui.label(RichText::new(text).size(16.0).family(theme::semibold()).color(t.ink_strong));
+            // A heading needs its words as its name, or a screen reader says only "heading".
+            let name = text.to_string();
             ui.ctx().accesskit_node_builder(r.id, |node| {
                 node.set_role(Role::Heading);
                 node.set_level(3);
+                node.clear_value();
+                node.set_label(name);
             });
         };
         heading(ui, "Installation");
@@ -539,15 +570,28 @@ impl LauncherApp {
         let installed = record.is_some();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            if !id.ends_with(crate::app::NIGHTLY_SUFFIX) && widgets::button(ui, "Choose version", Kind::Secondary, 190.0).clicked() {
-                self.ensure_releases(&ctx, &id);
-                self.dialog = Some(Dialog::Versions(id.clone()));
-                self.dialog_opened = false;
+            // Each button that opens a dialog gets focus back when the dialog closes (2.4.3).
+            if !id.ends_with(crate::app::NIGHTLY_SUFFIX) {
+                let r = widgets::button(ui, "Choose version", Kind::Secondary, 190.0);
+                let back = FocusTarget::Named(format!("manage-versions:{id}"));
+                self.take_focus(&back, &r);
+                if r.clicked() {
+                    self.ensure_releases(&ctx, &id);
+                    self.dialog = Some(Dialog::Versions(id.clone()));
+                    self.dialog_opened = false;
+                    self.dialog_return = Some(back);
+                }
             }
-            if installed && widgets::button(ui, "Launch options…", Kind::Secondary, 190.0).clicked() {
-                self.field_launch = self.settings.launch_options.get(&id).cloned().unwrap_or_default();
-                self.dialog = Some(Dialog::LaunchOptions(id.clone()));
-                self.dialog_opened = false;
+            if installed {
+                let r = widgets::button(ui, "Launch options…", Kind::Secondary, 190.0);
+                let back = FocusTarget::Named(format!("manage-launch:{id}"));
+                self.take_focus(&back, &r);
+                if r.clicked() {
+                    self.field_launch = self.settings.launch_options.get(&id).cloned().unwrap_or_default();
+                    self.dialog = Some(Dialog::LaunchOptions(id.clone()));
+                    self.dialog_opened = false;
+                    self.dialog_return = Some(back);
+                }
             }
             if let Some(path) = record.as_ref().and_then(location_path)
                 && widgets::button(ui, "Show in Files", Kind::Secondary, 190.0).clicked()
@@ -577,9 +621,13 @@ impl LauncherApp {
             ui.add_space(14.0);
             ui.separator();
             ui.add_space(14.0);
-            if widgets::labelled_button(ui, "Uninstall…", &format!("Uninstall {name}…"), Kind::Danger, 190.0).clicked() {
+            let r = widgets::labelled_button(ui, "Uninstall…", &format!("Uninstall {name}…"), Kind::Danger, 190.0);
+            let back = FocusTarget::Named(format!("manage-uninstall:{id}"));
+            self.take_focus(&back, &r);
+            if r.clicked() {
                 self.dialog = Some(Dialog::ConfirmUninstall(id.clone()));
                 self.dialog_opened = false;
+                self.dialog_return = Some(back);
             }
         }
     }
@@ -637,7 +685,7 @@ fn location_path(record: &blindcraft_native::records::Record) -> Option<String> 
 }
 
 /// A square button with a chevron: previous (`left`) or next app. True when clicked.
-fn step_button(ui: &mut Ui, left: bool, name: &str, t: &Tokens) -> bool {
+pub(crate) fn step_button(ui: &mut Ui, left: bool, name: &str, t: &Tokens) -> bool {
     let size = theme::control_h(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let (fill, ink) = if resp.hovered() { (t.invert_bg, t.invert_fg) } else { (egui::Color32::TRANSPARENT, t.muted) };

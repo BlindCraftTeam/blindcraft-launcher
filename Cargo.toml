@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["The BlindCraft Team"]
@@ -29,7 +29,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 flate2 = "1"
 tar = "0.4"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11", "persistence"] }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "wgpu", "wayland", "x11", "persistence"] }
 # monochrome_emoji_fonts: fuller emoji faces, so release notes with emoji (🚀, ✨) draw them
 # instead of a box, as ArtCraft Launcher does.
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
@@ -42,3 +42,5 @@ strip = true
 
 [patch.crates-io]
 accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
+accesskit_unix = { path = "vendor/accesskit_unix" }
+accesskit_windows = { path = "vendor/accesskit_windows" }

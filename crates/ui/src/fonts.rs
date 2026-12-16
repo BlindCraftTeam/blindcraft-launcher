@@ -151,7 +151,8 @@ impl Default for Fonts {
             specimens: BTreeSet::new(),
             specimen_bytes: 0,
             marked: false,
-            list_view: false,
+            // The table is the default view (the owner, 2026-12-15).
+            list_view: true,
             sample: String::new(),
             size: 36,
             previews: None,
@@ -526,7 +527,12 @@ impl LauncherApp {
     /// Installed / Favorites with the count, categories, Filters and the view on one row; the
     /// preview bar; then the fonts as cards or rows, each drawn in its own typeface.
     pub(crate) fn fonts_page(&mut self, ui: &mut Ui) {
+        let was_ready = self.fonts.ready();
         self.fonts.refresh();
+        if !was_ready && self.fonts.ready() {
+            // Said when it arrives, not only shown (4.1.3).
+            self.set_status(format!("The list of fonts is ready: {} fonts.", self.fonts.rows.len()));
+        }
         if !self.fonts.ready() || self.fonts.rescanning() || self.fonts.job.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
@@ -554,6 +560,7 @@ impl LauncherApp {
             self.fonts.section,
         );
         egui::ScrollArea::vertical().id_salt("fonts-page").auto_shrink([false, false]).show(ui, |ui| {
+            crate::a11y::page_heading(ui, "Fonts");
             self.font_toolbar(ui, shown.len());
             ui.add_space(18.0);
             self.preview_bar(ui);
@@ -638,9 +645,9 @@ impl LauncherApp {
     /// All fonts / Installed / Favorites at the left; the count, categories, Filters and the view
     /// at the right.
     fn font_toolbar(&mut self, ui: &mut Ui, shown: usize) {
-        let t = theme::Tokens::get(ui.ctx());
         let installed = self.fonts.rows.iter().filter(|r| r.installed).count();
         let ready = self.fonts.ready();
+        let mut wrap = false;
         ui.horizontal(|ui| {
             let sections = [
                 (Section::All, widgets::Cell { label: "All fonts", tip: "", count: None }),
@@ -650,37 +657,54 @@ impl LauncherApp {
             ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Font sections"), |ui| {
                 widgets::cells(ui, &mut self.fonts.section, &sections, widgets::toolbar_h(ui));
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (glyph, current, next) = if self.fonts.list_view { ("list", "List", "Grid") } else { ("layout-grid", "Grid", "List") };
-                if widgets::view_button(ui, glyph, current, next).clicked() {
-                    self.fonts.list_view = !self.fonts.list_view;
-                    self.set_status(format!("Fonts as a {}.", next.to_lowercase()));
-                }
-                self.filters_button(ui);
-                ui.scope(|ui| {
-                    widgets::dropdown_style(ui);
-                    let categories: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.category.clone()).filter(|c| !c.is_empty()).collect();
-                    let shown_text = if self.fonts.category.is_empty() { "All categories".to_string() } else { self.fonts.category.clone() };
-                    let r = egui::ComboBox::from_id_salt("font-category")
-                        .selected_text(RichText::new(shown_text).size(13.0))
-                        .show_ui(ui, |ui| {
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                            ui.selectable_value(&mut self.fonts.category, String::new(), "All categories");
-                            for c in &categories {
-                                ui.selectable_value(&mut self.fonts.category, c.clone(), c.as_str());
-                            }
-                        })
-                        .response;
-                    crate::a11y::name(ui, &r, "Category");
-                    widgets::paint_focus(ui, &r, &t);
-                });
-                if ready {
-                    let total = self.fonts.rows.len();
-                    let count = if shown == total { format!("{total} fonts") } else { format!("{shown} of {total} fonts") };
-                    ui.label(RichText::new(count).small().color(t.muted));
-                }
-            });
+            // The count, Category, Filters, then the view: against the right edge and made in the
+            // order they are seen, so Tab and the screen reader meet them that way (2.4.3). When
+            // they don't fit beside the sections, they go on a row of their own (1.4.4).
+            wrap = widgets::right_group_wraps(ui, "fonts-toolbar");
+            if !wrap {
+                widgets::right_aligned(ui, "fonts-toolbar", |ui| self.font_toolbar_right(ui, shown));
+            }
         });
+        if wrap {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| widgets::right_aligned(ui, "fonts-toolbar", |ui| self.font_toolbar_right(ui, shown)));
+        }
+    }
+
+    /// The count, Category, Filters and View, left to right.
+    fn font_toolbar_right(&mut self, ui: &mut Ui, shown: usize) {
+        let t = theme::Tokens::get(ui.ctx());
+        let ready = self.fonts.ready();
+            if ready {
+                let total = self.fonts.rows.len();
+                let count = if shown == total { format!("{total} fonts") } else { format!("{shown} of {total} fonts") };
+                ui.label(RichText::new(count).small().color(t.muted));
+            }
+            ui.scope(|ui| {
+                widgets::dropdown_style(ui);
+                let categories: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.category.clone()).filter(|c| !c.is_empty()).collect();
+                let shown_text = if self.fonts.category.is_empty() { "All categories".to_string() } else { self.fonts.category.clone() };
+                let r = egui::ComboBox::from_id_salt("font-category")
+                    .selected_text(RichText::new(shown_text).size(13.0))
+                    .show_ui(ui, |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        let r = crate::widgets::option(ui, &mut self.fonts.category, String::new(), "All categories");
+                        a11y::focus_ring(ui, &r);
+                        for c in &categories {
+                            let r = crate::widgets::option(ui, &mut self.fonts.category, c.clone(), c.as_str());
+                            a11y::focus_ring(ui, &r);
+                        }
+                    })
+                    .response;
+                crate::a11y::name(ui, &r, "Category");
+                widgets::paint_focus(ui, &r, &t);
+            });
+            self.filters_button(ui);
+            let glyph = if self.fonts.list_view { "list" } else { "layout-grid" };
+            if let Some(list) = widgets::view_menu(ui, glyph, self.fonts.list_view, &[(false, "Cards"), (true, "Table")]) {
+                self.fonts.list_view = list;
+                self.set_status(if list { "Fonts as a table." } else { "Fonts as cards." });
+            }
     }
 
     /// "Filters" (with the number in use), opening a panel: search, writing system, source, variable
@@ -769,12 +793,16 @@ impl LauncherApp {
     /// "Preview" with the sample text field, then the size slider (12 to 120 pt).
     fn preview_bar(&mut self, ui: &mut Ui) {
         let t = theme::Tokens::get(ui.ctx());
+        // Narrow (large text, a small window): the size slider goes under the text, so nothing is
+        // pushed past the window's edge (1.4.4).
+        let stacked = ui.available_width() < 520.0;
         egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            let mut row = |ui: &mut Ui, part: u8| {
                 ui.set_min_height(34.0);
+                if part != 2 {
                 let label = ui.label(RichText::new("Preview").size(11.0).color(t.muted));
                 ui.separator();
-                let size_w = (ui.available_width() * 0.45).clamp(180.0, 244.0);
+                let size_w = if part == 1 { 0.0 } else { (ui.available_width() * 0.45).clamp(180.0, 244.0) };
                 let text_w = (ui.available_width() - size_w - 2.0 * ui.spacing().item_spacing.x - 1.0).max(44.0);
                 let r = ui
                     .add(
@@ -787,21 +815,36 @@ impl LauncherApp {
                     )
                     .labelled_by(label.id);
                 widgets::paint_focus(ui, &r, &t);
+                if part == 1 {
+                    return;
+                }
                 widgets::rule(ui, 34.0);
                 ui.add_space(4.0);
+                }
                 let size_label = ui.label(RichText::new("Size").size(11.0).color(t.muted));
                 let rail = (ui.available_width() - 40.0 - ui.spacing().item_spacing.x).max(60.0);
                 let slider = ui
                     .scope(|ui| {
                         ui.spacing_mut().slider_width = rail;
-                        ui.spacing_mut().interact_size.y = 18.0;
+                        // At least 24 tall, so it's easy to hit (2.5.8).
+                        ui.spacing_mut().interact_size.y = 24.0;
                         ui.add(egui::Slider::new(&mut self.fonts.size, 12..=120).step_by(1.0).show_value(false).trailing_fill(true))
                             .labelled_by(size_label.id)
                     })
                     .inner;
                 widgets::paint_focus(ui, &slider, &t);
+                // The slider uses the arrow keys itself.
+                if slider.has_focus() {
+                    crate::keys::claim_arrows(ui, slider.id);
+                }
                 ui.add_sized([40.0, 18.0], egui::Label::new(RichText::new(format!("{} pt", self.fonts.size)).monospace().size(11.0).color(t.muted)));
-            });
+            };
+            if stacked {
+                ui.horizontal(|ui| row(ui, 1));
+                ui.horizontal(|ui| row(ui, 2));
+            } else {
+                ui.horizontal(|ui| row(ui, 0));
+            }
         });
     }
 
@@ -848,22 +891,25 @@ impl LauncherApp {
                     job.wrap = egui::text::TextWrapping::truncate_at_width(preview.width());
                     let galley = card.painter().layout_job(job);
                     card.painter().with_clip_rect(preview).galley(egui::pos2(preview.left(), preview.center().y - galley.size().y / 2.0), galley, t.ink);
-                    let star = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
-                    self.font_star(&mut card, star, &row, favourites.contains(&row.family));
                     card.painter().hline((rect.left() + 20.0)..=(rect.right() - 20.0), rule + 1.0, t.hairline());
                     let meta = egui::Rect::from_min_max(egui::pos2(rect.left() + 18.0, rule + 12.0), rect.right_bottom() - egui::vec2(116.0, 10.0));
                     card.scope_builder(UiBuilder::new().max_rect(meta), |ui| {
+                        // The name is the card's first Tab stop, read with the font's details.
+                        self.font_title(ui, meta, &row);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let name = ui.add(egui::Label::new(RichText::new(&row.family).strong()).truncate());
                         let family_name = row.family.clone();
                         ui.ctx().accesskit_node_builder(name.id, |node| {
                             node.set_role(Role::Heading);
-                            node.set_level(3);
+                            node.set_level(2);
                             node.set_label(family_name);
                         });
                         let info = font_details(&row);
                         ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(&info);
                     });
+                    // The star after the name, so the screen reader hears which font it is first (1.3.2).
+                    let star = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
+                    self.font_star(&mut card, star, &row, favourites.contains(&row.family));
                     let action = egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(110.0, 46.0), egui::vec2(92.0, 32.0));
                     card.scope_builder(UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                         self.font_status(ui, &row, action.size());
@@ -881,9 +927,10 @@ impl LauncherApp {
         let row_h = ((size * 1.3).round() + 2.0 * 14.0).max(64.0);
         let sample = self.sample_text();
         let ctx = ui.ctx().clone();
-        egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0, t.table_outline)).show(ui, |ui| {
+        // Narrower than its columns need (large text, a narrow window): it scrolls sideways (1.4.4).
+        widgets::wide(ui, "font-table-scroll", 640.0, |ui| egui::Frame::new().fill(t.surface).stroke(egui::Stroke::new(1.0, t.table_outline)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.scope_builder(UiBuilder::new().accessibility_role(Role::Table).accessibility_label(format!("Fonts, {} rows", shown.len())), |ui| {
+            let table = ui.scope_builder(UiBuilder::new().accessibility_role(Role::Table).accessibility_label(format!("Fonts, {} rows", shown.len())), |ui| {
                 let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 33.0), egui::Sense::hover());
                 ui.painter().rect_filled(head, 0.0, t.table_header);
                 ui.painter().rect_filled(head.with_min_y(head.bottom() - 1.0), 0.0, t.table_outline);
@@ -895,17 +942,32 @@ impl LauncherApp {
                 let name = (head.left() + 24.0)..=(head.left() + 24.0 + (220.0f32).min(w * 0.3));
                 let preview_end = if styles_on { *styles.start() - 16.0 } else { *star.start() - 16.0 };
                 let preview = (*name.end() + 20.0)..=preview_end;
-                let heading = |ui: &mut Ui, range: std::ops::RangeInclusive<f32>, label: &str, centre: bool| {
-                    let rect = egui::Rect::from_x_y_ranges(range, head.y_range());
-                    let mut c = ui.new_child(UiBuilder::new().max_rect(rect).layout(if centre { egui::Layout::centered_and_justified(egui::Direction::LeftToRight) } else { egui::Layout::left_to_right(egui::Align::Center) }).accessibility_role(Role::ColumnHeader));
-                    widgets::hud(&mut c, label, t.muted);
-                };
-                heading(ui, name.clone(), "Font", false);
-                heading(ui, preview.clone(), "Preview", false);
+                // Every column, in the order seen: each has a header, and every row has a cell for
+                // each, so a screen reader pairs each cell with its header (1.3.1).
+                let mut columns: Vec<(&str, std::ops::RangeInclusive<f32>, bool)> = vec![("Font", name.clone(), false), ("Preview", preview.clone(), false)];
                 if styles_on {
-                    heading(ui, styles.clone(), "Styles & source", false);
+                    columns.push(("Styles & source", styles.clone(), false));
                 }
-                heading(ui, status.clone(), "Status", true);
+                columns.push(("Favorite", star.clone(), true));
+                columns.push(("Status", status.clone(), true));
+                let mut head_row = ui.new_child(UiBuilder::new().id_salt("font-head").max_rect(head).accessibility_role(Role::Row).accessibility_label("Column headers"));
+                let head_id = head_row.unique_id();
+                ui.ctx().accesskit_node_builder(head_id, |node| node.set_row_index(0));
+                for (column, (label, range, centre)) in columns.iter().enumerate() {
+                    let rect = egui::Rect::from_x_y_ranges(range.clone(), head.y_range());
+                    let layout = if *centre { egui::Layout::centered_and_justified(egui::Direction::LeftToRight) } else { egui::Layout::left_to_right(egui::Align::Center) };
+                    let header = head_row.scope_builder(UiBuilder::new().max_rect(rect).layout(layout).accessibility_role(Role::ColumnHeader).accessibility_label(*label), |ui| {
+                        // The star column has no room for its word on screen; it is still named.
+                        if *label != "Favorite" {
+                            let r = widgets::hud(ui, label, t.muted);
+                            ui.ctx().accesskit_node_builder(r.id, |node| node.set_hidden());
+                        }
+                    });
+                    ui.ctx().accesskit_node_builder(header.response.id, |node| {
+                        node.set_row_index(0);
+                        node.set_column_index(column);
+                    });
+                }
                 for (n, &i) in shown.iter().enumerate() {
                     let row = self.fonts.rows[i].clone();
                     let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::hover());
@@ -918,43 +980,100 @@ impl LauncherApp {
                     let mut r = ui.new_child(
                         UiBuilder::new().id_salt(("font-row", &row.source_id, &row.family)).max_rect(area).accessibility_role(Role::Row).accessibility_label(row.family.clone()),
                     );
+                    let row_node = r.unique_id();
+                    ui.ctx().accesskit_node_builder(row_node, |node| node.set_row_index(n + 1));
                     let centred = |range: std::ops::RangeInclusive<f32>, h: f32| egui::Rect::from_x_y_ranges(range, (area.center().y - h / 2.0)..=(area.center().y + h / 2.0));
-                    r.scope_builder(UiBuilder::new().max_rect(centred(name.clone(), 40.0)).accessibility_role(Role::Cell), |ui| {
+                    let place = |ui: &Ui, cell: egui::Id, column: usize| {
+                        ui.ctx().accesskit_node_builder(cell, |node| {
+                            node.set_row_index(n + 1);
+                            node.set_column_index(column);
+                        });
+                    };
+                    let mut column = 0;
+                    let mut kind = Vec::new();
+                    if !row.category.is_empty() {
+                        kind.push(sentence_case(&row.category));
+                    }
+                    if row.variable {
+                        kind.push("Variable".to_string());
+                    }
+                    // Each cell's name is what it shows: a screen reader moving through the table speaks it.
+                    let font_words = if kind.is_empty() { row.family.clone() } else { format!("{}, {}", row.family, kind.join(", ")) };
+                    let cell = r.scope_builder(UiBuilder::new().max_rect(centred(name.clone(), 40.0)).accessibility_role(Role::Cell).accessibility_label(font_words), |ui| {
+                        // The name is the row's first Tab stop, read with the font's details.
+                        let title = ui.max_rect();
+                        self.font_title(ui, title, &row);
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add(egui::Label::new(RichText::new(&row.family).size(14.0).family(theme::semibold()).color(t.ink)).truncate());
-                        let mut kind = Vec::new();
-                        if !row.category.is_empty() {
-                            kind.push(sentence_case(&row.category));
-                        }
-                        if row.variable {
-                            kind.push("Variable".to_string());
-                        }
+                        // The cell's name says it; the labels aren't read again.
+                        let r = ui.add(egui::Label::new(RichText::new(&row.family).size(14.0).family(theme::semibold()).color(t.ink)).truncate());
+                        a11y::said_already(ui, &r);
                         if !kind.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(kind.join(" · ")).size(11.5).color(t.muted)).truncate());
+                            let r = ui.add(egui::Label::new(RichText::new(kind.join(" · ")).size(11.5).color(t.muted)).truncate());
+                            a11y::said_already(ui, &r);
                         }
                     });
+                    place(&r, cell.response.id, column);
+                    column += 1;
+                    // The preview is drawn in the font itself; its cell says in words what it shows.
                     let family = self.fonts.typeface(&ctx, &row);
                     let prect = egui::Rect::from_x_y_ranges(preview.clone(), area.y_range());
-                    let mut job = egui::text::LayoutJob::simple_singleline(sample.clone(), egui::FontId::new(size, family), t.ink);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(prect.width());
-                    let galley = r.painter().layout_job(job);
-                    r.painter().with_clip_rect(prect).galley(egui::pos2(prect.left(), prect.center().y - galley.size().y / 2.0), galley, t.ink);
+                    let shown_in = if row.installed { format!("{sample}, shown in {}", row.family) } else { format!("{sample}, a preview of {}", row.family) };
+                    let cell = r.scope_builder(UiBuilder::new().max_rect(prect).accessibility_role(Role::Cell).accessibility_label(shown_in), |ui| {
+                        let mut job = egui::text::LayoutJob::simple_singleline(sample.clone(), egui::FontId::new(size, family), t.ink);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(prect.width());
+                        let galley = ui.painter().layout_job(job);
+                        ui.painter().with_clip_rect(prect).galley(egui::pos2(prect.left(), prect.center().y - galley.size().y / 2.0), galley, t.ink);
+                    });
+                    place(&r, cell.response.id, column);
+                    column += 1;
                     if styles_on {
-                        r.scope_builder(UiBuilder::new().max_rect(centred(styles.clone(), 34.0)).accessibility_role(Role::Cell), |ui| {
+                        let count = if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) };
+                        let cell = r.scope_builder(UiBuilder::new().max_rect(centred(styles.clone(), 34.0)).accessibility_role(Role::Cell).accessibility_label(format!("{count}, {}", row.source)), |ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
-                            let count = if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) };
-                            ui.add(egui::Label::new(RichText::new(count).size(12.5).color(t.muted)).truncate());
-                            ui.add(egui::Label::new(RichText::new(&row.source).size(11.5).color(t.muted)).truncate());
+                            let r = ui.add(egui::Label::new(RichText::new(&count).size(12.5).color(t.muted)).truncate());
+                            a11y::said_already(ui, &r);
+                            let r = ui.add(egui::Label::new(RichText::new(&row.source).size(11.5).color(t.muted)).truncate());
+                            a11y::said_already(ui, &r);
                         });
+                        place(&r, cell.response.id, column);
+                        column += 1;
                     }
-                    self.font_star(&mut r, centred(star.clone(), 34.0), &row, favourites.contains(&row.family));
+                    let srect = centred(star.clone(), 34.0);
+                    let favourite = favourites.contains(&row.family);
+                    let star_words = if favourite { "Favorite" } else { "Not a favorite" };
+                    let cell = r.scope_builder(UiBuilder::new().max_rect(srect).accessibility_role(Role::Cell).accessibility_label(star_words), |ui| {
+                        self.font_star(ui, srect, &row, favourites.contains(&row.family));
+                    });
+                    place(&r, cell.response.id, column);
+                    column += 1;
                     let srect = centred(status.clone(), 32.0);
-                    r.scope_builder(UiBuilder::new().max_rect(srect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)).accessibility_role(Role::Cell), |ui| {
+                    let status_words = if row.in_store || row.installed || row.source_id.is_empty() { "Installed" } else { "Not installed" };
+                    let cell = r.scope_builder(UiBuilder::new().max_rect(srect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)).accessibility_role(Role::Cell).accessibility_label(status_words), |ui| {
                         self.font_status(ui, &row, srect.size());
                     });
+                    place(&r, cell.response.id, column);
                 }
+                columns.len()
             });
-        });
+            let (rows, cols) = (shown.len() + 1, table.inner);
+            ui.ctx().accesskit_node_builder(table.response.id, |node| {
+                node.set_row_count(rows);
+                node.set_column_count(cols);
+            });
+        }));
+    }
+
+    /// The font's name as a Tab stop over `rect`, read with what the font is (category, styles,
+    /// source, designer, licence, size), as each app's name is on Apps, so Tab alone reaches
+    /// them (1.3.1, 2.1.1). Fonts have no details panel, so it is text, not a button.
+    fn font_title(&mut self, ui: &mut Ui, rect: egui::Rect, row: &Row) {
+        let t = theme::Tokens::get(ui.ctx());
+        let resp = ui.interact(rect, ui.scope_id().with(("font-title", &row.family)), egui::Sense::FOCUSABLE);
+        let name = row.family.clone();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &name));
+        a11y::describe(ui, &resp, &font_details(row).replace(" · ", ", "));
+        self.take_focus(&FocusTarget::Named(format!("fonttitle:{}", row.family)), &resp);
+        widgets::paint_focus(ui, &resp, &t);
     }
 
     /// The star: Favorite on and off, read as a toggle named for the font.
@@ -993,20 +1112,27 @@ impl LauncherApp {
         let target = FocusTarget::Named(format!("font:{}", row.family));
         let other_job = self.fonts.job.is_some();
         if let Some(work) = busy {
-            ui.spinner();
-            let r = ui.label(RichText::new(if work == Work::Install { "Installing…" } else { "Removing…" }).small().color(t.muted));
-            let _ = r;
+            // The button stays where it was while it works, so focus stays on it (2.4.3); the
+            // status line says when it's done.
+            let text = if work == Work::Install { "Installing…" } else { "Removing…" };
+            let r = widgets::sized_button(ui, text, &format!("{text} {}", row.family), Kind::Secondary, size);
+            ui.ctx().accesskit_node_builder(r.id, |node| node.set_busy());
+            self.take_focus(&target, &r);
+            let _ = t;
             return;
         }
         if row.in_store {
             let r = ui
                 .add_enabled_ui(!other_job, |ui| widgets::labelled_button(ui, "Remove", &format!("Remove {}", row.family), Kind::Secondary, size.x))
-                .inner
+                .inner;
+            // The font's details, and what Remove does, are read with the button (1.3.1, 1.4.13).
+            a11y::describe(ui, &r, &format!("{}. Removes the font from the font store and your font folder.", font_details(row)));
+            let r = r
                 .on_hover_text("Removes the font from the font store and your font folder.");
             self.take_focus(&target, &r);
             if r.clicked() {
                 self.fonts.start(row, Work::Remove, ui.ctx());
-                self.focus = Some(FocusTarget::Named(format!("fontfav:{}", row.family)));
+                self.focus = Some(target.clone());
                 self.set_status(format!("Removing {}.", row.family));
             }
             return;
@@ -1018,10 +1144,13 @@ impl LauncherApp {
         let downloads = self.fonts.downloads_allowed();
         let enabled = downloads && !other_job && self.fonts.index.is_some();
         let r = ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, "Install", &format!("Install {}", row.family), Kind::Primary, size)).inner;
+        // The font's details are read with the button, which Tab reaches (1.3.1).
+        let why = if downloads { String::new() } else { " Font downloads are turned off in Settings, Fonts.".to_string() };
+        a11y::describe(ui, &r, &format!("{}.{why}", font_details(row)));
         self.take_focus(&target, &r);
         if r.clicked() {
             self.fonts.start(row, Work::Install, ui.ctx());
-            self.focus = Some(FocusTarget::Named(format!("fontfav:{}", row.family)));
+            self.focus = Some(target.clone());
             self.set_status(format!("Installing {}.", row.family));
         }
     }
@@ -1138,10 +1267,10 @@ fn combo(ui: &mut Ui, label: &str, all: &str, value: &mut String, options: impl 
         .width(ui.available_width())
         .height(260.0)
         .show_ui(ui, |ui| {
-            let r = ui.selectable_value(value, String::new(), all);
+            let r = crate::widgets::option(ui, value, String::new(), all);
             a11y::focus_ring(ui, &r);
             for (v, l) in &options {
-                let r = ui.selectable_value(value, v.clone(), l.as_str());
+                let r = crate::widgets::option(ui, value, v.clone(), l.as_str());
                 a11y::focus_ring(ui, &r);
             }
         })

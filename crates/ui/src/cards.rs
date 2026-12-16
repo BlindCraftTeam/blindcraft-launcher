@@ -118,8 +118,9 @@ impl LauncherApp {
         let latest = entry.release.as_ref().map(|r| r.version_text()).unwrap_or_default();
         match action {
             Primary::Install => ("Install".into(), format!("Install {name} {latest}").trim_end().to_string()),
-            Primary::InstallHeld(v) => (format!("Install {v}"), format!("Install {name} version {v}")),
-            Primary::Update(v) => (format!("Update to {v}"), format!("Update {name} to {v}")),
+            // The name starts with the visible text, so speech control finds it (2.5.3).
+            Primary::InstallHeld(v) => (format!("Install {v}"), format!("Install {v}, {name}")),
+            Primary::Update(v) => (format!("Update to {v}"), format!("Update to {v}, {name}")),
             Primary::Open => ("Open".into(), format!("Open {name}")),
             Primary::Download => ("Download".into(), format!("Download {name} from its release page")),
             Primary::Unavailable(words) => ((*words).into(), format!("{name}: {words}")),
@@ -156,7 +157,7 @@ impl LauncherApp {
                 for (column, id) in row.iter().enumerate() {
                     let rect = Rect::from_min_size(area.min + vec2(column as f32 * (card_w + gap), 0.0), vec2(card_w, height));
                     let Some(entry) = self.entry(id).cloned() else { continue };
-                    let mut card = ui.new_child(UiBuilder::new().id_salt(("card", id)).max_rect(rect).accessibility_role(Role::ListItem));
+                    let mut card = ui.new_child(UiBuilder::new().id_salt(("card", id)).max_rect(rect).accessibility_role(Role::ListItem).accessibility_label(entry.app.name.clone()));
                     self.card(&mut card, &entry, rect, icon);
                 }
                 if rows.peek().is_some() {
@@ -180,6 +181,9 @@ impl LauncherApp {
         // The whole card opens the app's details.
         let open = ui.interact(rect, ui.scope_id().with("card-open"), Sense::click());
         open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} details")));
+        // What the card shows is read with its button, which Tab reaches (1.3.1, 2.1.1).
+        let about = format!("{}. By {}. {}", entry.app.description, entry.app.publisher, self.version_words(entry, status)).trim_start_matches(". ").to_string();
+        crate::a11y::describe(ui, &open, &about);
         self.take_focus(&FocusTarget::Details(id.clone()), &open);
         if open.gained_focus() {
             open.scroll_to_me(None);
@@ -197,7 +201,15 @@ impl LauncherApp {
         let mut identity = ui.new_child(UiBuilder::new().id_salt("identity").max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark(&mut identity, &name, ink, if icon_size > 76.0 { 17.0 } else { 16.0 });
+        let title = widgets::wordmark(&mut identity, &name, ink, if icon_size > 76.0 { 17.0 } else { 16.0 });
+        // The app's name is the card's heading, so heading navigation moves card to card (1.3.1).
+        let heading = name.clone();
+        identity.ctx().accesskit_node_builder(title.id, |node| {
+            node.set_role(Role::Heading);
+            node.set_level(2);
+            node.clear_value();
+            node.set_label(heading);
+        });
         blurb(&mut identity, &entry.app.description, t.muted);
         let top = (rect.top() + 80.0).min(rect.bottom() - 74.0).max(identity.min_rect().bottom() + 2.0);
         let meta_rect = Rect::from_min_size(egui::pos2(info.left(), top), vec2(content.right() - info.left(), 18.0));
@@ -219,12 +231,6 @@ impl LauncherApp {
         }
 
         let busy = self.jobs.contains_key(&id);
-        if !busy {
-            let menu_size = 32.0;
-            let slot = Rect::from_min_size(content.right_top() + vec2(-menu_size, 11.0), egui::Vec2::splat(menu_size));
-            let mut menu = ui.new_child(UiBuilder::new().id_salt("menu").max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            self.more_menu(&mut menu, entry, Place::Card, menu_size);
-        }
 
         // The action row along the bottom.
         let action_h = theme::control_h(ui) + 2.0;
@@ -241,7 +247,8 @@ impl LauncherApp {
             let w = (footer.width() * 0.5).floor();
             actions.allocate_ui_with_layout(vec2(w, action_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_width(w);
-                let r = ui.add(egui::Label::new(RichText::new(&text).size(12.0).color(t.bad)).truncate());
+                // "Problem:" is shown too, so it isn't told by colour alone (1.4.1).
+                let r = ui.add(egui::Label::new(RichText::new(format!("Problem: {text}")).size(12.0).color(t.bad)).truncate());
                 crate::a11y::name(ui, &r, &format!("Problem: {text}"));
             });
         } else if !status.is_installed()
@@ -250,11 +257,20 @@ impl LauncherApp {
             if let Some(image) = crate::icons::glyph("download") {
                 actions.add(egui::Image::new(image).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
             }
-            actions.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).selectable(false)).on_hover_text(tip);
+            let r = actions.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).selectable(false));
+            // What the hover text says ("AppImage, 12 MB") is also the label's name.
+            crate::a11y::name(&actions, &r, &tip);
+            r.on_hover_text(tip);
         }
         let action = self.primary_of(&ctx, entry, status);
         let width = actions.available_width();
         self.primary_button(&mut actions, entry, &action, width, Kind::Secondary);
+        // "…" at the top right, made last: Tab and the screen reader meet the card's details
+        // button, its main button, then "…" (2.4.3).
+        let menu_size = 32.0;
+        let slot = Rect::from_min_size(content.right_top() + vec2(-menu_size, 11.0), egui::Vec2::splat(menu_size));
+        let mut menu = ui.new_child(UiBuilder::new().id_salt("menu").max_rect(slot).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        self.more_menu(&mut menu, entry, Place::Card, menu_size);
     }
 
     /// The details panel's main button, `width` wide.
@@ -284,7 +300,9 @@ impl LauncherApp {
                 self.do_primary(&ctx, entry, action);
             }
             let open = format!("Open {}", entry.app.name);
-            if widgets::sized_button(ui, "Open", &open, kind, vec2(width - half - gap, h)).on_hover_text("Opens the version installed now").clicked() {
+            let r = widgets::sized_button(ui, "Open", &open, kind, vec2(width - half - gap, h));
+            crate::a11y::describe(ui, &r, "Opens the version installed now");
+            if r.on_hover_text("Opens the version installed now").clicked() {
                 self.open_app(&entry.app.id);
             }
             return;
@@ -383,21 +401,26 @@ impl LauncherApp {
         columns.push(("Actions", controls_w));
         let total_w: f32 = columns.iter().map(|(_, w)| w).sum::<f32>() + 2.0 * TABLE_SIDE;
         let table_name = format!("{name}, {} rows", ids.len());
-        egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.table_outline)).show(ui, |ui| {
-            ui.set_width(total_w.max(ui.available_width()));
+        // Wider than the room (large text, a narrow window): it scrolls sideways (1.4.4).
+        let outer = ui.available_width();
+        widgets::wide(ui, &format!("table-scroll-{name}"), total_w + 2.0, |ui| egui::Frame::new().fill(t.surface).stroke(Stroke::new(1.0, t.table_outline)).show(ui, |ui| {
+            ui.set_width(total_w.max(outer - 2.0));
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            ui.scope_builder(UiBuilder::new().accessibility_role(Role::Table).accessibility_label(table_name), |ui| {
-                // The heading row.
+            let table = ui.scope_builder(UiBuilder::new().accessibility_role(Role::Table).accessibility_label(table_name), |ui| {
+                // The heading row: row 0, a column header per column with its index and, on the
+                // sorted column, the sort direction (1.3.1, 4.1.2).
                 let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), TABLE_HEADER_H), Sense::hover());
                 ui.painter().rect_filled(head, 0.0, t.table_header);
                 ui.painter().rect_filled(head.with_min_y(head.bottom() - 1.0), 0.0, t.table_outline);
                 let mut head_ui = ui.new_child(UiBuilder::new().max_rect(head).layout(egui::Layout::left_to_right(egui::Align::Center)).accessibility_role(Role::Row));
+                let head_id = head_ui.unique_id();
+                ui.ctx().accesskit_node_builder(head_id, |node| node.set_row_index(0));
                 head_ui.spacing_mut().item_spacing.x = 0.0;
                 head_ui.add_space(TABLE_SIDE);
-                for (label, w) in &columns {
+                for (column, (label, w)) in columns.iter().enumerate() {
                     head_ui.allocate_ui_with_layout(vec2(*w, TABLE_HEADER_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_width(*w);
-                        ui.scope_builder(UiBuilder::new().accessibility_role(Role::ColumnHeader).accessibility_label(*label), |ui| match *label {
+                        let header = ui.scope_builder(UiBuilder::new().accessibility_role(Role::ColumnHeader).accessibility_label(*label), |ui| match *label {
                             "App" => self.sort_heading(ui, "App", Sort::NameAsc, Sort::NameDesc, *w - 12.0),
                             "Version" => self.sort_heading(ui, "Version", Sort::RecentlyUpdated, Sort::RecentlyUpdated, *w - 12.0),
                             "Actions" => {
@@ -405,6 +428,19 @@ impl LauncherApp {
                             }
                             _ => {
                                 widgets::hud(ui, label, t.muted);
+                            }
+                        });
+                        let sort = match (*label, self.settings.sort) {
+                            ("App", Sort::NameAsc) => Some(egui::accesskit::SortDirection::Ascending),
+                            ("App", Sort::NameDesc) => Some(egui::accesskit::SortDirection::Descending),
+                            ("Version", Sort::RecentlyUpdated) => Some(egui::accesskit::SortDirection::Descending),
+                            _ => None,
+                        };
+                        ui.ctx().accesskit_node_builder(header.response.id, |node| {
+                            node.set_row_index(0);
+                            node.set_column_index(column);
+                            if let Some(sort) = sort {
+                                node.set_sort_direction(sort);
                             }
                         });
                     });
@@ -427,12 +463,20 @@ impl LauncherApp {
                             .accessibility_role(Role::Row)
                             .accessibility_label(entry.app.name.clone()),
                     );
+                    let row_node = row_ui.unique_id();
+                    ui.ctx().accesskit_node_builder(row_node, |node| node.set_row_index(index + 1));
                     row_ui.spacing_mut().item_spacing.x = 0.0;
                     row_ui.add_space(TABLE_SIDE);
-                    self.table_row(&mut row_ui, &entry, &columns, row_h, &ctx);
+                    self.table_row(&mut row_ui, &entry, &columns, row_h, &ctx, index + 1);
                 }
             });
-        });
+            // The size of the table, for a screen reader's table commands (1.3.1).
+            let (rows, cols) = (ids.len() + 1, columns.len());
+            ui.ctx().accesskit_node_builder(table.response.id, |node| {
+                node.set_row_count(rows);
+                node.set_column_count(cols);
+            });
+        }));
     }
 
     fn sort_heading(&mut self, ui: &mut Ui, label: &str, first: Sort, second: Sort, width: f32) {
@@ -455,36 +499,51 @@ impl LauncherApp {
             ui.painter().add(egui::Shape::line(vec![center + vec2(-3.0, -y), center + vec2(0.0, y), center + vec2(3.0, -y)], Stroke::new(1.5, color)));
         }
         widgets::paint_focus(ui, &response, &t);
-        let value = descending.filter(|_| active).map(|d| if d { "Descending" } else { "Ascending" });
-        response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{label}, sort"));
-            info.current_text_value = value.map(str::to_owned);
-            info
-        });
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Sort").clicked() {
+        // The sort direction is on the column header (set by the table); the button says what it does.
+        let name = if first == second { format!("{label}, sort by newest release") } else { format!("{label}, sort") };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name.as_str()).clicked() {
             self.settings.sort = if self.settings.sort == first && first != second { second } else { first };
             self.save_settings();
             self.set_status(format!("Sorted by {}.", self.settings.sort.label().to_lowercase()));
         }
     }
 
-    fn table_row(&mut self, ui: &mut Ui, entry: &AppRelease, columns: &[(&str, f32)], row_h: f32, ctx: &egui::Context) {
+    fn table_row(&mut self, ui: &mut Ui, entry: &AppRelease, columns: &[(&str, f32)], row_h: f32, ctx: &egui::Context, row_index: usize) {
         let t = Tokens::get(ctx);
         let id = entry.app.id.clone();
         let name = entry.app.name.clone();
         let status = self.status_of(entry);
         let ink = self.app_ink(ctx, entry);
-        for (column, w) in columns {
+        for (column_index, (column, w)) in columns.iter().enumerate() {
+            // Every cell carries its row and column, so a screen reader can say where it is and
+            // read its column header (1.3.1).
+            // What the cell shows, as its name: a screen reader moving through the table speaks it.
+            let words = match *column {
+                "App" => name.clone(),
+                "Description" => entry.app.description.clone(),
+                "Publisher" => format!("by {}", entry.app.publisher),
+                "Version" => self.version_words(entry, status),
+                _ => String::new(),
+            };
             let cell = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| {
                 ui.allocate_ui_with_layout(vec2(*w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_width(*w);
                     ui.set_max_width(*w);
                     // 16 px clear before the next column, so cut-off text never runs into it.
                     let inner = ui.max_rect().with_max_x(ui.max_rect().right() - 16.0);
-                    ui.scope_builder(
+                    let cell = ui.scope_builder(
                         UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)).accessibility_role(Role::Cell),
                         |ui| f(ui),
                     );
+                    let words = words.clone();
+                    ui.ctx().accesskit_node_builder(cell.response.id, |node| {
+                        node.set_row_index(row_index);
+                        node.set_column_index(column_index);
+                        if !words.is_empty() {
+                            node.set_label(words);
+                        }
+                    });
                 });
             };
             match *column {
@@ -493,6 +552,10 @@ impl LauncherApp {
                     let rect = ui.max_rect();
                     let open = ui.interact(rect, ui.scope_id().with(("row-open", &id)), Sense::click());
                     open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} details")));
+                    // The row's description, publisher and version are read with its button, as
+                    // on the cards, so Tab alone reaches them (1.3.1, 2.1.1).
+                    let about = format!("{}. By {}. {}", entry.app.description, entry.app.publisher, self.version_words(entry, self.status_of(entry))).trim_start_matches(". ").to_string();
+                    crate::a11y::describe(ui, &open, &about);
                     self.take_focus(&FocusTarget::Details(id.clone()), &open);
                     if open.gained_focus() {
                         open.scroll_to_me(None);
@@ -506,49 +569,50 @@ impl LauncherApp {
                     let (icon, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                     self.paint_icon(ui, entry, icon);
                     ui.add_space(12.0);
-                    ui.add(egui::Label::new(widgets::wordmark_text(ui, &name, ink, 15.0)).selectable(false).truncate());
+                    let label = ui.add(egui::Label::new(widgets::wordmark_text(ui, &name, ink, 15.0)).selectable(false).truncate());
+                    // The button covering the cell already says the name: once is enough.
+                    ui.ctx().accesskit_node_builder(label.id, |node| node.set_hidden());
                 }),
+                // Each cell is named by its text, so the labels inside aren't read again.
                 "Description" => cell(ui, &mut |ui| {
                     let r = ui.add(egui::Label::new(RichText::new(&entry.app.description).color(t.muted)).truncate().selectable(false));
-                    crate::a11y::name(ui, &r, &entry.app.description);
+                    crate::a11y::said_already(ui, &r);
                 }),
                 "Publisher" => cell(ui, &mut |ui| {
-                    ui.add(egui::Label::new(format!("by {}", entry.app.publisher)).truncate().selectable(false));
+                    let r = ui.add(egui::Label::new(format!("by {}", entry.app.publisher)).truncate().selectable(false));
+                    crate::a11y::said_already(ui, &r);
                 }),
-                "Version" => cell(ui, &mut |ui| self.version_cell(ui, entry, status, ink, &t)),
+                "Version" => cell(ui, &mut |ui| {
+                    let inner = ui.scope_builder(UiBuilder::new().accessibility_role(Role::GenericContainer), |ui| self.version_cell(ui, entry, status, ink, &t));
+                    crate::a11y::said_already(ui, &inner.response);
+                }),
                 _ => cell(ui, &mut |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.spacing_mut().interact_size.y = theme::table_control_h(ui);
-                        if self.jobs.contains_key(&id) {
-                            let width = ui.available_width();
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.transfer_controls(ui, entry, width));
-                            return;
-                        }
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().interact_size.y = theme::table_control_h(ui);
+                    if self.jobs.contains_key(&id) {
+                        let width = ui.available_width();
+                        self.transfer_controls(ui, entry, width);
+                        return;
+                    }
+                    // The main button, Open, Pin, then "…", against the right edge and made in the
+                    // order they are seen, so Tab and the screen reader meet them that way (2.4.3).
+                    widgets::right_aligned(ui, &format!("row-actions-{id}"), |ui| {
                         let size = theme::table_control_h(ui);
-                        self.more_menu(ui, entry, Place::Row, size);
-                        if !self.settings.hidden.contains(&id) {
-                            let pinned = self.settings.is_pinned(&id);
-                            let label = if pinned { format!("Unpin {name}") } else { format!("Pin {name} to top") };
-                            if widgets::pin_button(ui, pinned, &label, size).clicked() {
-                                self.toggle_pin(&id);
-                            }
-                        }
                         let action = self.primary_of(ctx, entry, status);
                         let (text, label) = Self::primary_labels(entry, &action);
                         let open_w = widgets::button_width(ui, "Install", 76.0).max(widgets::button_width(ui, "Open", 76.0));
                         let focus = FocusTarget::Primary(id.clone());
                         match &action {
                             Primary::Update(_) => {
-                                let open = format!("Open {name}");
-                                if widgets::sized_button(ui, "Open", &open, Kind::TableAction, vec2(open_w, size)).clicked() {
-                                    self.open_app(&id);
-                                }
                                 let r = widgets::sized_button(ui, "Update", &label, Kind::TableUpdate, vec2(widgets::button_width(ui, "Update", 132.0), size))
                                     .on_hover_text(&label);
                                 self.take_focus(&focus, &r);
                                 if r.clicked() {
                                     self.do_primary(ctx, entry, &action);
+                                }
+                                let open = format!("Open {name}");
+                                if widgets::sized_button(ui, "Open", &open, Kind::TableAction, vec2(open_w, size)).clicked() {
+                                    self.open_app(&id);
                                 }
                             }
                             Primary::Unavailable(_) => {
@@ -563,9 +627,39 @@ impl LauncherApp {
                                 }
                             }
                         }
+                        if !self.settings.hidden.contains(&id) {
+                            let pinned = self.settings.is_pinned(&id);
+                            let label = if pinned { format!("Unpin {name}") } else { format!("Pin {name} to top") };
+                            let r = widgets::pin_button(ui, pinned, &label, size);
+                            // Pinning moves the row, so focus follows the button by name.
+                            self.take_focus(&FocusTarget::Named(format!("pin:{id}")), &r);
+                            if r.clicked() {
+                                self.toggle_pin(&id);
+                                self.focus = Some(FocusTarget::Named(format!("pin:{id}")));
+                            }
+                        }
+                        self.more_menu(ui, entry, Place::Row, size);
                     });
                 }),
             }
+        }
+    }
+
+    /// The version column in words, for the cell's name.
+    fn version_words(&self, entry: &AppRelease, status: Status) -> String {
+        let id = &entry.app.id;
+        if let Some((text, true)) = self.notes.get(id) {
+            return format!("Problem: {text}");
+        }
+        let installed = self.installed.get(id).and_then(|r| r.version.clone());
+        let latest = entry.release.as_ref().map(|r| r.version_text());
+        match (status, installed, latest) {
+            (Status::UpdateAvailable, Some(i), Some(l)) => format!("{i}, update to {l} available"),
+            (_, Some(i), _) => i,
+            (_, None, _) if self.installed.contains_key(id) => "Installed".into(),
+            (Status::Available, None, _) if self.download_size(entry).is_some() => self.download_size(entry).map(|(_, tip)| tip).unwrap_or_default(),
+            (_, None, Some(l)) => l,
+            (s, None, None) => s.words().to_string(),
         }
     }
 
@@ -586,12 +680,18 @@ impl LauncherApp {
             (Status::UpdateAvailable, Some(i), Some(l)) => {
                 job.append(&i, 0.0, format(ink));
                 job.append(&format!(" → {l}"), 0.0, format(t.muted));
+                // The arrow means "an update waits": said in words too (1.3.1).
+                let r = ui.add(egui::Label::new(job).truncate());
+                crate::a11y::name(ui, &r, &format!("{i}, update to {l} available"));
+                return;
             }
             (_, Some(i), _) => job.append(&i, 0.0, format(ink)),
             (_, None, _) if self.installed.contains_key(id) => job.append("Installed", 0.0, format(ink)),
             (Status::Available, None, _) => {
                 if let Some((size, tip)) = self.download_size(entry) {
-                    ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted))).on_hover_text(tip);
+                    let r = ui.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)));
+                    crate::a11y::name(ui, &r, &tip);
+                    r.on_hover_text(tip);
                     return;
                 }
             }

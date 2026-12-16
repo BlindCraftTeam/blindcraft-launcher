@@ -129,12 +129,16 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, help: &str, la
 }
 
 /// A dropdown in a row, drawn as the toolbar's, named by the row's name (`label`).
-pub(crate) fn picker(ui: &mut Ui, salt: &str, shown: &str, width: f32, label: egui::Id, choices: impl FnOnce(&mut Ui)) -> egui::Response {
-    ui.scope(|ui| {
-        widgets::dropdown_style(ui);
-        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
-    })
-    .inner
+pub(crate) fn picker(ui: &mut Ui, salt: &str, shown: &str, width: f32, label: egui::Id, help: &str, choices: impl FnOnce(&mut Ui)) -> egui::Response {
+    let r = ui
+        .scope(|ui| {
+            widgets::dropdown_style(ui);
+            egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
+        })
+        .inner;
+    // The row's help is read with the drop-down (3.3.2).
+    crate::a11y::describe(ui, &r, help);
+    r
 }
 
 /// A card beside the page: the context fill inside a hairline, with its title as a heading.

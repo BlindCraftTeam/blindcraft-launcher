@@ -142,7 +142,7 @@ pub fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, minimum: e
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
         _ if hovered => (t.hover, t.hover_border, t.ink),
-        Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
+        Kind::Consent => (t.consent_action, t.consent_action, t.on_accent),
         Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
         Kind::Primary => (t.control, t.line_strong, t.ink),
@@ -156,6 +156,123 @@ pub fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, minimum: e
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
+/// Lays out `add` left to right against the right edge of the space left in the row. Unlike
+/// `Layout::right_to_left`, the controls are created in reading order, so Tab and the screen
+/// reader meet them in the order they are seen (2.4.3, 1.3.2). The row's width is measured the
+/// frame before, so the first frame may sit one frame to the left.
+pub fn right_aligned<R>(ui: &mut Ui, id_salt: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let key = right_aligned_key(id_salt);
+    let width = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+    let avail = ui.available_rect_before_wrap();
+    let left = (avail.right() - width).max(avail.left());
+    let rect = Rect::from_min_max(egui::pos2(left, avail.top()), avail.right_bottom());
+    let inner = ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), add);
+    let used = inner.response.rect.width();
+    if (used - width).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(key, used));
+        ui.ctx().request_repaint();
+    }
+    inner.inner
+}
+
+/// Where [`right_aligned`] keeps a row's width: by its salt alone, so the same row has the same
+/// width wherever it is drawn (beside the left-hand controls, or on a row of its own).
+fn right_aligned_key(id_salt: &str) -> egui::Id {
+    egui::Id::unique(("right-aligned", id_salt))
+}
+
+/// Whether the [`right_aligned`] row `id_salt` no longer fits in what's left of this row, so it
+/// should go on a row of its own: at large text sizes nothing is pushed off the window (1.4.4).
+pub fn right_group_wraps(ui: &Ui, id_salt: &str) -> bool {
+    let width = ui.ctx().data(|d| d.get_temp::<f32>(right_aligned_key(id_salt))).unwrap_or(0.0);
+    ui.available_width() < width + 12.0
+}
+
+/// Shows `add` at least `min_width` wide: when the room is narrower (a narrow window or large
+/// text), it scrolls sideways instead of being cut off, as data tables do (1.4.4, 1.4.10). Focus
+/// moving to a control scrolls it into view.
+pub fn wide<R>(ui: &mut Ui, id_salt: &str, min_width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if ui.available_width() + 0.5 >= min_width {
+        return add(ui);
+    }
+    let out = egui::ScrollArea::horizontal().id_salt(id_salt).auto_shrink([false, true]).show(ui, |ui| {
+        ui.set_width(min_width);
+        add(ui)
+    });
+    // The sideways area scrolls a newly focused control into view across, but takes the request,
+    // so the page around it would never scroll down to it: ask the page too (2.4.3, 2.4.7).
+    let key = egui::Id::unique(("wide-focus", id_salt));
+    let focused = ui.memory(|m| m.focused());
+    let last = ui.ctx().data(|d| d.get_temp::<Option<egui::Id>>(key)).flatten();
+    if focused != last {
+        ui.ctx().data_mut(|d| d.insert_temp(key, focused));
+        if let Some(id) = focused
+            && let Some(r) = ui.ctx().read_response(id)
+            // The table spans the page's width, so a control level with it is in it (it may be
+            // past either side until the sideways area has scrolled).
+            // (The area's own rect has no height here; its content's height is the table's.)
+            && (out.inner_rect.top()..=out.inner_rect.top() + out.content_size.y).contains(&r.rect.center().y)
+        {
+            ui.scroll_to_rect(r.rect, None);
+        }
+    }
+    out.inner
+}
+
+/// Shows `area` (a vertical scroll area) and makes it something a keyboard user can scroll
+/// (2.1.1): after its contents it is a Tab stop named `label`, and while it has focus the arrow
+/// keys scroll a line, Page Up and Page Down a page, and Home and End go to the top and bottom.
+pub fn keyboard_scroll<R>(ui: &mut Ui, area: egui::ScrollArea, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let key = ui.make_persistent_id(("keyboard-scroll", label));
+    let area = match ui.ctx().data_mut(|d| d.remove_temp::<f32>(key.with("to"))) {
+        Some(offset) => area.vertical_scroll_offset(offset),
+        None => area,
+    };
+    let out = area.show(ui, add);
+    let viewport = out.inner_rect;
+    let max = (out.content_size.y - viewport.height()).max(0.0);
+    // Only worth a Tab stop when there is something to scroll.
+    if max > 1.0 {
+        let resp = ui.interact(viewport, key.with("focus"), Sense::FOCUSABLE);
+        let name = format!("{label}, scroll with the arrow keys");
+        ui.ctx().accesskit_node_builder(resp.id, |node| {
+            node.set_role(egui::accesskit::Role::ScrollView);
+            node.set_label(name);
+        });
+        if resp.has_focus() {
+            crate::keys::claim_arrows(ui, resp.id);
+            let line = 40.0;
+            let page = (viewport.height() * 0.9).max(line);
+            let now = out.state.clamped_offset().y;
+            let to = ui.input_mut(|i| {
+                use egui::{Key, Modifiers};
+                if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                    Some(now + line)
+                } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                    Some(now - line)
+                } else if i.consume_key(Modifiers::NONE, Key::PageDown) || i.consume_key(Modifiers::NONE, Key::Space) {
+                    Some(now + page)
+                } else if i.consume_key(Modifiers::NONE, Key::PageUp) {
+                    Some(now - page)
+                } else if i.consume_key(Modifiers::NONE, Key::Home) {
+                    Some(0.0)
+                } else if i.consume_key(Modifiers::NONE, Key::End) {
+                    Some(max)
+                } else {
+                    None
+                }
+            });
+            if let Some(to) = to {
+                ui.ctx().data_mut(|d| d.insert_temp(key.with("to"), to.clamp(0.0, max)));
+                ui.ctx().request_repaint();
+            }
+            let t = Tokens::get(ui.ctx());
+            paint_focus_ring(ui, viewport.shrink(2.0), &t);
+        }
+    }
+    out.inner
+}
+
 /// One option in a [`cells`] row.
 pub struct Cell<'a> {
     pub label: &'a str,
@@ -165,8 +282,9 @@ pub struct Cell<'a> {
 }
 
 /// Mutually exclusive options in a row of joined hairline cells, the chosen one white with a blue
-/// rule under it: ArtCraft's page and section tabs. Each is read as a tab, selected or not.
-/// `height` 0 uses the control height. Returns whether the choice changed.
+/// rule under it: ArtCraft's page and section tabs. Each is read as a tab, selected or not. The
+/// row is one Tab stop, on the chosen tab; the arrow keys, Home and End choose another
+/// ([`crate::keys::Roving`]). `height` 0 uses the control height. Returns whether the choice changed.
 pub fn cells<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell<'_>)], height: f32) -> bool {
     cells_as(ui, value, options, height, egui::accesskit::Role::Tab)
 }
@@ -190,14 +308,20 @@ fn cells_as<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell
     let height = if height > 0.0 { height } else { theme::control_h(ui) };
     let mut changed = false;
     let mut rects = Vec::with_capacity(options.len());
+    let current = options.iter().position(|(opt, _)| *opt == *value).unwrap_or(0);
+    let group = crate::keys::Roving::new(ui.scope_id().with("cells-group"), options.len(), current);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        for (opt, cell) in options {
+        for (index, (opt, cell)) in options.iter().enumerate() {
             let on = *value == *opt;
             let label = button_label(ui, cell.label);
             let count = cell.count.map(|n| hud_galley(ui, &n.to_string(), t.muted));
             let content = label.size().x + count.as_ref().map_or(0.0, |g| g.size().x + 8.0);
-            let (rect, resp) = ui.allocate_exact_size(vec2(content + 24.0, height), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(content + 24.0, height), group.sense(ui, index));
+            if let Some(target) = group.item(ui, index, &resp) {
+                *value = options[target].0;
+                changed = true;
+            }
             let (fill, ink) = match (on, resp.hovered()) {
                 (true, _) => (t.segment_selected, t.ink_strong),
                 (false, true) => (t.hover, t.ink_strong),
@@ -224,10 +348,14 @@ fn cells_as<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, Cell
                 if role == egui::accesskit::Role::RadioButton {
                     node.clear_selected();
                     node.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+                } else {
+                    // A tab is selected, not checked (egui's `selected` becomes "toggled").
+                    node.clear_toggled();
+                    node.set_selected(on);
                 }
             });
             let resp = if cell.tip.is_empty() { resp } else { resp.on_hover_text(cell.tip) };
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && *value != *opt {
                 *value = *opt;
                 changed = true;
             }
@@ -322,7 +450,9 @@ pub enum Tone {
 /// takes no clicks. The caller names it with [`name_button`].
 pub fn square(ui: &mut Ui, mark: Mark<'_>, tone: Tone, busy: bool, size: f32) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(size), if busy { Sense::hover() } else { Sense::click() });
+    // Still focusable while busy, so focus isn't lost when it starts working (2.4.3); the caller
+    // ignores clicks then, and names it unavailable.
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(size), Sense::click());
     let hovered = resp.hovered() && !busy;
     let (fill, ink) = match (tone, hovered) {
         (Tone::Raised, true) => (t.hover, t.ink_strong),
@@ -378,17 +508,65 @@ pub fn refresh_button(ui: &mut Ui, name: &str, busy: bool) -> Response {
     resp.on_hover_text(name)
 }
 
-/// The View square, showing the icon of the view shown now. Read as "View", with the current view
-/// as its value; the hover text names the view a click moves to.
-pub fn view_button(ui: &mut Ui, glyph: &str, current: &str, next: &str) -> Response {
+/// The View menu button: a square with the current view's icon that opens a menu of every view
+/// (there are more than two, so a toggle doesn't fit). Read as "View: Medium cards", a button
+/// with a menu, expanded or not. Enter or Space opens it with focus on the chosen view; the arrow
+/// keys move through the views, each read as a radio item, checked or not; Enter chooses one;
+/// Escape closes it. Focus goes back to the button either way. Returns the view chosen.
+pub fn view_menu<T: Copy + PartialEq>(ui: &mut Ui, glyph: &str, current: T, choices: &[(T, &str)]) -> Option<T> {
+    let t = Tokens::get(ui.ctx());
     let size = toolbar_h(ui);
     let resp = square(ui, Mark::Named(glyph), Tone::Raised, false, size);
-    resp.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "View");
-        info.current_text_value = Some(current.to_string());
-        info
+    let current_label = choices.iter().find(|(v, _)| *v == current).map_or("", |(_, l)| *l);
+    let popup_id = egui::Popup::default_response_id(&resp);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let name = format!("View: {current_label}");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(open);
     });
-    resp.on_hover_text(format!("{current} → {next}"))
+    let resp = resp.on_hover_text(name.as_str());
+    let just_opened_key = resp.id.with("view-menu-was-open");
+    let was_open = ui.ctx().data(|d| d.get_temp::<bool>(just_opened_key)).unwrap_or(false);
+    let mut chosen = None;
+    let mut close = false;
+    egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).width(200.0).show(|ui| {
+        ui.set_min_width(ui.available_width());
+        crate::a11y::region(ui, egui::accesskit::Role::Menu, "View");
+        for (value, label) in choices {
+            let on = *value == current;
+            let shown = if on { format!("✓  {label}") } else { format!("    {label}") };
+            let item = menu_item(ui, &shown, false);
+            let label = label.to_string();
+            ui.ctx().accesskit_node_builder(item.id, |node| {
+                node.set_role(egui::accesskit::Role::MenuItemRadio);
+                node.set_label(label);
+                node.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False });
+            });
+            // Focus starts on the chosen view when the menu opens.
+            if on && !was_open {
+                item.request_focus();
+            }
+            if item.clicked() {
+                chosen = Some(*value);
+                close = true;
+            }
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+    });
+    let open_now = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    if close {
+        egui::Popup::close_id(ui.ctx(), popup_id);
+    }
+    if (close || (was_open && !open_now)) && !resp.has_focus() {
+        resp.request_focus();
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(just_opened_key, open_now && !close));
+    paint_focus(ui, &resp, &t);
+    chosen
 }
 
 /// Makes the dropdowns drawn in `ui` toolbar controls: the sunken fill, the hairline and the
@@ -438,6 +616,21 @@ const MENU_ROW_H: f32 = 38.0;
 const MENU_TEXT_X: f32 = 20.0;
 const MENU_PAD_Y: f32 = 8.0;
 
+/// One choice in a drop-down list: read as a list option, selected when it is the current one,
+/// so a screen reader says which choice is in use (4.1.2; Section 508 502.3.1), with the focus
+/// ring (2.4.7). Picks `value` when clicked, like `Ui::selectable_value`.
+pub fn option<V: PartialEq + Clone>(ui: &mut Ui, current: &mut V, value: V, text: impl Into<egui::WidgetText>) -> Response {
+    let selected = *current == value;
+    let response = ui.selectable_value(current, value, text);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::ListBoxOption);
+        node.clear_toggled();
+        node.set_selected(selected);
+    });
+    crate::a11y::focus_ring(ui, &response);
+    response
+}
+
 /// The rule between groups in an app menu.
 pub fn menu_separator(ui: &mut Ui) {
     ui.add(egui::Separator::default().horizontal().spacing(2.0 * MENU_PAD_Y));
@@ -471,6 +664,11 @@ pub fn menu_square(ui: &mut Ui, app_name: &str, size: f32) -> Response {
     let resp = square_outline(ui, "ellipsis", size, &t);
     let name = format!("More actions for {app_name}");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(open);
+    });
     resp.on_hover_text(name)
 }
 

@@ -69,6 +69,8 @@ pub struct Tokens {
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
+    /// Text on `accent` and `consent_action` fills.
+    pub on_accent: Color32,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -95,7 +97,8 @@ impl Tokens {
             // ArtCraft: 0x6e7380 dark, 0x7b818e light. Changed for 4.5:1 text contrast (1.4.3).
             faint: pick(dark, 0x8a909c, 0x676c78),
             line: pick(dark, 0x2b3039, 0xd3d8e2),
-            line_strong: pick(dark, 0x404957, 0xc9d0dd),
+            // Control edges (fields, buttons): at least 3:1 on every surface (1.4.11).
+            line_strong: pick(dark, 0x657082, 0x7f8899),
             table_divider: pick(dark, 0x222630, 0xe7ebf1),
             table_header: pick(dark, 0x181b22, 0xf7f8fa),
             table_action: pick(dark, 0x181b22, 0xffffff),
@@ -122,7 +125,8 @@ impl Tokens {
             table_row_hover: pick(dark, 0x181b22, 0xf8f9fb),
             menu_item_hover: pick(dark, 0x1f2430, 0xf0f3f8),
             toggle_track_on: pick(dark, 0x5468ff, 0x3b55e6),
-            toggle_track_off: pick(dark, 0x2b3039, 0xcfd5e0),
+            // The off switch's track: at least 3:1 on the surfaces it sits on (1.4.11).
+            toggle_track_off: pick(dark, 0x657082, 0x858e9e),
             toggle_knob: pick(dark, 0xf2f3f5, 0xffffff),
             card_hover_border: pick(dark, 0x3a4252, 0xb8c1d1),
             danger_hover: pick(dark, 0x2a181c, 0xfdf2f3),
@@ -130,11 +134,75 @@ impl Tokens {
             good: pick(dark, 0x3fd6b8, 0x0a7563),
             warn: pick(dark, 0xffbe4f, 0x9a6100),
             bad: pick(dark, 0xf58f99, 0xb42335),
+            on_accent: hex(0xffffff),
         }
     }
 
+    /// High contrast: the system's contrast theme colours when it gives them (Windows), or
+    /// Windows' own High Contrast Black or White. Every text, edge and the focus ring is the
+    /// theme's text or highlight colour on its window colour; nothing is shaded or faint
+    /// (Section 508 503.2; WCAG 1.4.3, 1.4.11).
+    pub fn high_contrast(dark: bool, system: Option<blindcraft_native::appearance::SystemColors>) -> Self {
+        let c = |rgb: [u8; 3]| Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        let (window, text, highlight, highlight_text, link, button_face) = match system {
+            Some(s) => (c(s.window), c(s.window_text), c(s.highlight), c(s.highlight_text), c(s.hot_track), c(s.button_face)),
+            // High Contrast Black.
+            None if dark => (hex(0x000000), hex(0xffffff), hex(0x1aebff), hex(0x000000), hex(0xffff00), hex(0x000000)),
+            // High Contrast White.
+            None => (hex(0xffffff), hex(0x000000), hex(0x37006e), hex(0xffffff), hex(0x00009f), hex(0xffffff)),
+        };
+        Self {
+            dark: luminance(window) < 0.5,
+            bg: window,
+            sunken: window,
+            ink: text,
+            ink_strong: text,
+            muted: text,
+            faint: text,
+            line: text,
+            line_strong: text,
+            table_divider: text,
+            table_header: window,
+            table_action: button_face,
+            table_action_border: text,
+            table_update: window,
+            table_update_border: highlight,
+            table_outline: text,
+            context_surface: window,
+            consent_action: highlight,
+            accent: highlight,
+            accent_ink: link,
+            invert_bg: text,
+            invert_fg: window,
+            surface: window,
+            top_bar: window,
+            control: button_face,
+            popover: window,
+            hover: window,
+            hover_border: highlight,
+            pressed: window,
+            focus: highlight,
+            segment_selected: window,
+            border_top_bar_edge: text,
+            table_row_hover: window,
+            menu_item_hover: window,
+            toggle_track_on: highlight,
+            toggle_track_off: text,
+            toggle_knob: window,
+            card_hover_border: highlight,
+            danger_hover: window,
+            danger_border: text,
+            good: text,
+            warn: text,
+            bad: text,
+            on_accent: highlight_text,
+        }
+    }
+
+    /// The colours in use: high contrast when the system has it on, else the mode's.
     pub fn get(ctx: &egui::Context) -> Self {
-        Self::of(ctx.theme())
+        let theme = ctx.theme();
+        ctx.data(|d| d.get_temp::<Self>(high_contrast_id(theme))).unwrap_or_else(|| Self::of(theme))
     }
 
     pub fn of(theme: Theme) -> Self {
@@ -288,7 +356,7 @@ fn visuals(t: &Tokens) -> Visuals {
     v.override_text_color = Some(t.ink);
     v.hyperlink_color = t.accent_ink;
     v.selection.bg_fill = t.accent;
-    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.selection.stroke = Stroke::new(1.0, t.on_accent);
     v.warn_fg_color = t.warn;
     v.error_fg_color = t.bad;
     for (w, fill, stroke, fg) in [
@@ -308,8 +376,26 @@ fn visuals(t: &Tokens) -> Visuals {
     v
 }
 
-fn style(theme: Theme, density: &Density) -> egui::Style {
-    let mut s = egui::Style { visuals: visuals(&Tokens::of(theme)), ..egui::Style::default() };
+fn high_contrast_id(theme: Theme) -> egui::Id {
+    egui::Id::unique(("launcher-high-contrast", theme == Theme::Dark))
+}
+
+fn look_id() -> egui::Id {
+    egui::Id::unique("launcher-system-look")
+}
+
+/// The system's appearance settings, as last read.
+pub fn system_look(ctx: &egui::Context) -> blindcraft_native::appearance::SystemLook {
+    ctx.data(|d| d.get_temp(look_id())).unwrap_or_default()
+}
+
+fn style(theme: Theme, density: &Density, tokens: &Tokens, caret: Option<f32>) -> egui::Style {
+    let mut s = egui::Style { visuals: visuals(tokens), ..egui::Style::default() };
+    // The text cursor as thick as the system sets it (Section 508 503.2, focus cursor).
+    if let Some(width) = caret {
+        s.visuals.text_cursor.stroke.width = width;
+    }
+    let _ = theme;
     s.spacing.item_spacing = density.item_spacing;
     s.spacing.button_padding = density.button_padding;
     s.spacing.interact_size.y = density.control_h;
@@ -330,12 +416,28 @@ fn style(theme: Theme, density: &Density) -> egui::Style {
     s
 }
 
-/// Puts both appearances, the density and the fonts in place, with the Mode and Density settings.
-pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
+/// Puts both appearances and the density in place, with the Mode and Density settings and the
+/// system's high contrast and text cursor (`look`, also kept for [`system_look`]).
+pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings, look: &blindcraft_native::appearance::SystemLook) {
     let density = Density::of(settings.density == crate::settings::Density::Compact);
-    ctx.data_mut(|d| d.insert_temp(density_id(), density));
-    ctx.set_style_of(Theme::Dark, style(Theme::Dark, &density));
-    ctx.set_style_of(Theme::Light, style(Theme::Light, &density));
+    ctx.data_mut(|d| {
+        d.insert_temp(density_id(), density);
+        d.insert_temp(look_id(), look.clone());
+    });
+    for theme in [Theme::Dark, Theme::Light] {
+        let tokens = match &look.high_contrast {
+            Some(colours) => {
+                let hc = Tokens::high_contrast(theme == Theme::Dark, *colours);
+                ctx.data_mut(|d| d.insert_temp(high_contrast_id(theme), hc));
+                hc
+            }
+            None => {
+                ctx.data_mut(|d| d.remove::<Tokens>(high_contrast_id(theme)));
+                Tokens::of(theme)
+            }
+        };
+        ctx.set_style_of(theme, style(theme, &density, &tokens, look.caret_width));
+    }
     let preference = match settings.mode {
         crate::settings::Mode::System => egui::ThemePreference::System,
         crate::settings::Mode::Light => egui::ThemePreference::Light,
@@ -346,8 +448,21 @@ pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
 
 /// Installs Figtree (four weights) ahead of egui's own fonts, and the SVG and image loaders.
 pub fn install_fonts(ctx: &egui::Context) {
-    ctx.set_fonts(font_definitions());
+    ctx.set_fonts(font_definitions(None));
     egui_extras::install_image_loaders(ctx);
+}
+
+/// Uses the system's interface font (`Some`) or Figtree (`None`) for all text (Section 508
+/// 503.2, font type). Figtree stays behind it for any character the system font lacks.
+pub fn use_font(ctx: &egui::Context, system: Option<&std::path::Path>) {
+    let bytes = system.and_then(|p| match std::fs::read(p) {
+        Ok(b) => Some(b),
+        Err(e) => {
+            blindcraft_native::log::line(format!("font: {} not read: {e}", p.display()));
+            None
+        }
+    });
+    ctx.set_fonts(font_definitions(bytes));
 }
 
 const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
@@ -367,9 +482,12 @@ pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-fn font_definitions() -> FontDefinitions {
+fn font_definitions(system: Option<Vec<u8>>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    if let Some(bytes) = system {
+        fonts.font_data.insert("System".to_owned(), Arc::new(FontData::from_owned(bytes)));
+    }
     for (name, weight, family) in [
         ("Figtree", 400.0, FontFamily::Proportional),
         ("Figtree-Medium", 500.0, medium()),
@@ -381,6 +499,9 @@ fn font_definitions() -> FontDefinitions {
         fonts.font_data.insert(name.to_owned(), Arc::new(face));
         let mut stack = vec![name.to_owned()];
         stack.extend(fallback.iter().cloned());
+        if fonts.font_data.contains_key("System") {
+            stack.insert(0, "System".to_owned());
+        }
         fonts.families.insert(family, stack);
     }
     fonts
@@ -425,7 +546,7 @@ pub fn palette(theme: Theme) -> Palette {
         progress: t.accent,
         progress_track: t.line,
         primary: t.consent_action,
-        on_primary: Color32::WHITE,
+        on_primary: t.on_accent,
     }
 }
 
@@ -502,7 +623,7 @@ mod tests {
     #[test]
     fn release_note_emoji_have_glyphs() {
         let ctx = egui::Context::default();
-        ctx.set_fonts(font_definitions());
+        ctx.set_fonts(font_definitions(None));
         let mut out = ctx.run_ui(Default::default(), |_| {});
         out.textures_delta.clear();
         for family in [FontFamily::Proportional, medium(), semibold(), bold()] {
@@ -550,6 +671,18 @@ mod tests {
     }
 
     #[test]
+    fn control_edges_and_the_off_switch_reach_3_to_1() {
+        for t in [Tokens::LIGHT, Tokens::DARK] {
+            for surface in [t.bg, t.surface, t.sunken] {
+                assert!(contrast(t.line_strong, surface) >= 3.0, "edge {:.2}:1 on {surface:?}", contrast(t.line_strong, surface));
+            }
+            for surface in [t.bg, t.surface] {
+                assert!(contrast(t.toggle_track_off, surface) >= 3.0, "track {:.2}:1 on {surface:?}", contrast(t.toggle_track_off, surface));
+            }
+        }
+    }
+
+    #[test]
     fn readable_keeps_hue_and_reaches_the_ratio() {
         for t in [Tokens::LIGHT, Tokens::DARK] {
             let surfaces = [t.bg, t.surface, t.table_row_hover];
@@ -563,6 +696,32 @@ mod tests {
     }
 
     #[test]
+    fn high_contrast_meets_aaa_and_the_focus_ring_3_to_1() {
+        let yellow_on_black = blindcraft_native::appearance::SystemColors {
+            window: [0, 0, 0],
+            window_text: [255, 255, 255],
+            highlight: [26, 235, 255],
+            highlight_text: [0, 0, 0],
+            hot_track: [255, 255, 0],
+            gray_text: [63, 242, 63],
+            button_face: [0, 0, 0],
+            button_text: [255, 255, 255],
+        };
+        for t in [Tokens::high_contrast(true, None), Tokens::high_contrast(false, None), Tokens::high_contrast(false, Some(yellow_on_black))] {
+            for surface in t.text_surfaces().map(|(_, c)| c) {
+                for ink in [t.ink, t.muted, t.faint, t.accent_ink, t.bad] {
+                    assert!(contrast(ink, surface) >= 7.0, "text {ink:?} on {surface:?}");
+                }
+                for edge in [t.line, t.line_strong, t.focus, t.toggle_track_off] {
+                    assert!(contrast(edge, surface) >= 3.0, "edge {edge:?} on {surface:?}");
+                }
+            }
+            assert!(contrast(t.on_accent, t.consent_action) >= 7.0);
+        }
+        assert!(Tokens::high_contrast(false, Some(yellow_on_black)).dark, "dark follows the system's window colour");
+    }
+
+    #[test]
     fn contrast_math() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.01);
@@ -570,7 +729,7 @@ mod tests {
 
     #[test]
     fn figtree_comes_first() {
-        let fonts = font_definitions();
+        let fonts = font_definitions(None);
         for family in [FontFamily::Proportional, medium(), semibold(), bold()] {
             let stack = &fonts.families[&family];
             assert!(stack[0].starts_with("Figtree"), "{family:?}: {stack:?}");

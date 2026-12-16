@@ -38,7 +38,7 @@ pub enum Section {
 impl Section {
     const ALL: [Self; 6] = [Self::General, Self::Updates, Self::Appearance, Self::Storage, Self::Fonts, Self::Advanced];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Updates => "Updates",
@@ -77,11 +77,25 @@ impl LauncherApp {
             }
             widgets::paint_focus(ui, &done, &t);
             done.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Done"));
+            a11y::describe(ui, &done, "Closes Settings. Escape does the same.");
             let done = done.on_hover_text("Done (Esc)").on_hover_cursor(egui::CursorIcon::PointingHand);
             self.take_focus(&FocusTarget::Named("settings-done".into()), &done);
             ui.add_space(4.0);
-            a11y::heading(ui, "Settings", 2);
-            if done.clicked() || (ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.dialog.is_none() && !egui::Popup::is_any_open(ui.ctx())) {
+            a11y::heading(ui, "Settings", 1);
+            // Escape in a text field only leaves the field; it doesn't close Settings and lose what was typed.
+            let escape = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::keys::escape_was_in_text_field(ui.ctx());
+            // Escape while the Reset question is up answers it with Cancel, not by closing Settings.
+            let reset_id = egui::Id::unique("settings-reset-asking");
+            let asking_reset = ui.data(|d| d.get_temp::<bool>(reset_id)).unwrap_or(false);
+            let escape = if escape && asking_reset {
+                ui.data_mut(|d| d.insert_temp(reset_id, false));
+                self.focus = Some(FocusTarget::Named("settings-reset".into()));
+                self.set_status("Reset cancelled. Your settings are kept.");
+                false
+            } else {
+                escape
+            };
+            if done.clicked() || (escape && self.dialog.is_none() && !egui::Popup::is_any_open(ui.ctx())) {
                 self.screen = Screen::Catalog;
                 self.focus = Some(FocusTarget::Named("Settings".into()));
                 self.set_status("Settings closed.");
@@ -144,9 +158,13 @@ impl LauncherApp {
     fn settings_nav(&mut self, ui: &mut Ui, section: Section, column: bool) {
         let t = Tokens::get(ui.ctx());
         ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Settings sections"), |ui| {
-            let mut draw = |ui: &mut Ui, s: Section, size: egui::Vec2| {
+            // One Tab stop, on the chosen section; the arrow keys, Home and End choose another.
+            let current = Section::ALL.iter().position(|s| *s == section).unwrap_or(0);
+            let group = crate::keys::Roving::new(ui.scope_id().with("settings-sections"), Section::ALL.len(), current);
+            let mut draw = |ui: &mut Ui, index: usize, s: Section, size: egui::Vec2| {
                 let active = s == section;
-                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                let (rect, response) = ui.allocate_exact_size(size, group.sense(ui, index));
+                let moved = group.item(ui, index, &response).map(|target| Section::ALL[target]);
                 let fill = if active {
                     t.segment_selected
                 } else if response.hovered() {
@@ -162,25 +180,31 @@ impl LauncherApp {
                     ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
                 }
                 response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, s.label()));
-                ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(Role::Tab));
+                ui.ctx().accesskit_node_builder(response.id, |node| {
+                    node.set_role(Role::Tab);
+                    // Selected, not checked: egui's `selected` becomes "toggled".
+                    node.clear_toggled();
+                    node.set_selected(active);
+                });
                 widgets::paint_focus(ui, &response, &t);
                 self.take_focus(&FocusTarget::Named(format!("settings-tab:{}", s.label())), &response);
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
-                    self.screen = Screen::Settings(s);
-                    self.set_status(format!("Settings. {}.", s.label()));
+                let clicked = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active;
+                if let Some(to) = moved.or(clicked.then_some(s)) {
+                    self.screen = Screen::Settings(to);
+                    self.set_status(format!("Settings. {}.", to.label()));
                 }
             };
             if column {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for s in Section::ALL {
-                    draw(ui, s, vec2(ui.available_width(), 42.0));
+                for (i, s) in Section::ALL.into_iter().enumerate() {
+                    draw(ui, i, s, vec2(ui.available_width(), 42.0));
                 }
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                    for s in Section::ALL {
+                    for (i, s) in Section::ALL.into_iter().enumerate() {
                         let w = ui.painter().layout_no_wrap(s.label().to_owned(), egui::FontId::new(14.0, theme::medium()), t.ink).size().x + 24.0;
-                        draw(ui, s, vec2(w, 36.0));
+                        draw(ui, i, s, vec2(w, 36.0));
                     }
                 });
             }
@@ -327,9 +351,9 @@ impl LauncherApp {
         rows_card(ui, |ui| {
             setting_row(ui, "Check for updates", "How often the launcher asks GitHub for new versions while it's open.", false, |ui, label| {
                 let mut every = self.settings.check_every;
-                picker(ui, "settings-check-every", every.label(), 172.0, label, |ui| {
+                picker(ui, "settings-check-every", every.label(), 172.0, label, "How often the launcher asks GitHub for new versions while it's open.", |ui| {
                     for e in CheckEvery::ALL {
-                        ui.selectable_value(&mut every, e, e.label());
+                        crate::widgets::option(ui, &mut every, e, e.label());
                     }
                 });
                 if every != self.settings.check_every {
@@ -351,11 +375,11 @@ impl LauncherApp {
             setting_row(ui, "Simultaneous downloads", "Downloads running together share your connection, so each one is slower.", true, |ui, label| {
                 let mut n = self.settings.simultaneous_downloads;
                 let shown = if n == 0 { "No limit".to_string() } else { n.to_string() };
-                picker(ui, "settings-downloads", &shown, 172.0, label, |ui| {
+                picker(ui, "settings-downloads", &shown, 172.0, label, "Downloads running together share your connection, so each one is slower.", |ui| {
                     for k in 1..=4u8 {
-                        ui.selectable_value(&mut n, k, k.to_string());
+                        crate::widgets::option(ui, &mut n, k, k.to_string());
                     }
-                    ui.selectable_value(&mut n, 0, "No limit");
+                    crate::widgets::option(ui, &mut n, 0, "No limit");
                 });
                 if n != self.settings.simultaneous_downloads {
                     self.settings.simultaneous_downloads = n;
@@ -449,6 +473,7 @@ impl LauncherApp {
             .cloned();
         let Some(release) = release else { return false };
         let mut open = false;
+        let mut link_to: Option<String> = None;
         context_card(ui, &format!("What's new in {}", env!("CARGO_PKG_VERSION")), |ui| {
             let t = Tokens::get(ui.ctx());
             let channel = if release.prerelease { "Beta" } else { "Stable" };
@@ -462,10 +487,14 @@ impl LauncherApp {
                 ui.add_space(12.0);
                 let base = format!("https://raw.githubusercontent.com/{}/HEAD/", catalog::LAUNCHER_REPO);
                 let (blocks, _) = crate::markdown::parse(&release.notes, &base);
-                egui::ScrollArea::vertical().id_salt("whats-new-notes").min_scrolled_height(300.0).max_height(300.0).show(ui, |ui| {
+                let area = egui::ScrollArea::vertical().id_salt("whats-new-notes").min_scrolled_height(300.0).max_height(300.0);
+                let opened = widgets::keyboard_scroll(ui, area, "What's new", |ui| {
                     ui.set_width(ui.available_width());
-                    crate::markdown::show(ui, &blocks, 4);
+                    crate::markdown::show(ui, &blocks, 4, true)
                 });
+                if let Some(url) = opened {
+                    link_to = Some(url);
+                }
             }
             ui.add_space(14.0);
             let w = ui.available_width();
@@ -473,6 +502,9 @@ impl LauncherApp {
         });
         if open {
             self.open_target(&release.page_url);
+        }
+        if let Some(url) = link_to {
+            self.open_target(&url);
         }
         true
     }
@@ -517,7 +549,9 @@ impl LauncherApp {
         let everyone_choice = matches!(self.os, Some(blindcraft_core::Os::Windows | blindcraft_core::Os::MacOs));
         rows_card(ui, |ui| {
             location_row(ui, "Installed apps", &apps_folder.display().to_string(), false, |ui| {
-                change_apps = widgets::labelled_button(ui, "Change", "Change the Installed apps folder", Kind::Secondary, 96.0).clicked();
+                let r = widgets::labelled_button(ui, "Change", "Change the Installed apps folder", Kind::Secondary, 96.0);
+                self.take_focus(&FocusTarget::Named("storage-change-apps".into()), &r);
+                change_apps = r.clicked();
                 if custom_apps {
                     default_apps = widgets::labelled_button(ui, "Use default", "Use the default Installed apps folder", Kind::Secondary, 110.0).clicked();
                 }
@@ -525,7 +559,9 @@ impl LauncherApp {
             });
             location_row(ui, "Installer cache", &downloads.display().to_string(), !everyone_choice, |ui| {
                 ui.add_enabled_ui(!busy, |ui| {
-                    change_cache = widgets::labelled_button(ui, "Change", "Change the Installer cache folder", Kind::Secondary, 96.0).clicked();
+                    let r = widgets::labelled_button(ui, "Change", "Change the Installer cache folder", Kind::Secondary, 96.0);
+                    self.take_focus(&FocusTarget::Named("storage-change-cache".into()), &r);
+                    change_cache = r.clicked();
                     if custom_cache {
                         default_cache = widgets::labelled_button(ui, "Use default", "Use the default Installer cache folder", Kind::Secondary, 110.0).clicked();
                     }
@@ -567,11 +603,14 @@ impl LauncherApp {
             paths::set_install_folder(None);
             self.save_settings();
             self.set_status("New installs go into the default folder.");
-            self.focus = Some(FocusTarget::Named("settings-done".into()));
+            // "Use default" goes away: focus goes to Change in the same row (2.4.3).
+            self.focus = Some(FocusTarget::Named("storage-change-apps".into()));
         }
         let cache_target = if change_cache {
             rfd::FileDialog::new().set_title("Choose the folder for the installer cache").set_directory(&downloads).pick_folder().map(Some)
         } else if default_cache {
+            // "Use default" goes away: focus goes to Change in the same row (2.4.3).
+            self.focus = Some(FocusTarget::Named("storage-change-cache".into()));
             Some(None)
         } else {
             None
@@ -639,11 +678,14 @@ impl LauncherApp {
                 } else {
                     let total: u64 = rows.iter().filter_map(|(_, s)| *s).sum();
                     strong_line(ui, &format!("{} in total", human_size(total)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    widgets::right_aligned(ui, "app-sizes-total", |ui| {
                         ui.label(RichText::new(format!("{} installed", rows.len())).size(12.0).color(t.muted));
                     });
                 }
             });
+            // A list, each app one item: its name, size, why it can't move (shown, not only on
+            // hover), then Move, in the order they are seen (1.3.1, 2.4.3, 1.4.13).
+            let list = ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label("Space used by apps"), |ui| {
             for (id, size) in &rows {
                 divider(ui, ui.cursor().top());
                 let name = self.app_name(id);
@@ -658,6 +700,9 @@ impl LauncherApp {
                         _ => None,
                     }
                 };
+                let text = if moving { "Moving…".to_string() } else { size.map_or_else(|| "Size unknown".to_string(), human_size) };
+                let item = format!("{name}, {text}");
+                ui.scope_builder(UiBuilder::new().id_salt(("app-size", id)).accessibility_role(Role::ListItem).accessibility_label(item), |ui| {
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_height(44.0);
                     if let Some(entry) = &entry {
@@ -666,23 +711,28 @@ impl LauncherApp {
                         ui.add_space(8.0);
                     }
                     ui.label(&name);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    widgets::right_aligned(ui, &format!("app-size-{id}"), |ui| {
+                        ui.label(RichText::new(&text).size(12.0).color(t.muted));
+                        ui.add_space(12.0);
                         let button = ui
                             .add_enabled_ui(reason.is_none() && !moving, |ui| widgets::labelled_button(ui, "Move", &format!("Move {name}"), Kind::Secondary, 76.0))
                             .inner;
                         if let Some(reason) = reason {
                             a11y::describe(ui, &button, reason);
-                            let _ = button.clone().on_disabled_hover_text(reason);
                         }
                         if button.clicked() {
                             move_app = Some((id.clone(), name.clone()));
                         }
-                        ui.add_space(12.0);
-                        let text = if moving { "Moving…".to_string() } else { size.map_or_else(|| "Size unknown".to_string(), human_size) };
-                        ui.label(RichText::new(text).size(12.0).color(t.muted));
                     });
                 });
+                if let Some(reason) = reason {
+                    ui.label(RichText::new(reason).size(12.0).color(t.muted));
+                    ui.add_space(6.0);
+                }
+                });
             }
+            });
+            let _ = list;
         });
         if let Some((id, name)) = move_app {
             self.start_move(&ctx, &id, &name);
@@ -759,23 +809,10 @@ impl LauncherApp {
         let nightly = self.settings.nightly;
         let mut toggle = false;
         rows_card(ui, |ui| {
-            ui.add_space(14.0);
-            let label = if nightly { "Turn off Nightly builds" } else { "Turn on Nightly builds" };
-            let reserved = widgets::button_width(ui, label, 0.0) + 24.0;
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width((ui.available_width() - reserved).max(0.0));
-                    strong_line(ui, if nightly { "Nightly builds are on" } else { "Nightly builds are off" });
-                    ui.add_space(6.0);
-                    note(ui, "Each app's newest pre-release, installed beside the stable copy with its own settings.");
-                    ui.add_space(5.0);
-                    note(ui, "Turning this off keeps installed Nightly copies.");
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    toggle = widgets::button(ui, label, Kind::Secondary, 0.0).clicked();
-                });
-            });
-            ui.add_space(14.0);
+            // A switch like every other on/off setting (3.2.4, 4.1.2).
+            let mut on = nightly;
+            let help = "Each app's newest pre-release, installed beside the stable copy with its own settings. Turning this off keeps installed Nightly copies.";
+            toggle = switch_row(ui, &mut on, "Nightly builds", help, true).changed();
         });
         if toggle {
             self.settings.nightly = !nightly;
@@ -791,7 +828,15 @@ impl LauncherApp {
             setting_row(ui, "Proxy", help, true, |ui, label| {
                 let r = ui.add(egui::TextEdit::singleline(&mut self.field_proxy).hint_text("http://host:port").desired_width(200.0)).labelled_by(label);
                 a11y::focus_ring(ui, &r);
-                if widgets::labelled_button(ui, "Use", "Use this proxy", Kind::Secondary, 0.0).clicked() {
+                a11y::describe(ui, &r, "The launcher uses the proxy in the environment (https_proxy) unless you set one here. An address like http://host:port. Enter uses it.");
+                let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let typed = self.field_proxy.trim().to_string();
+                // A proxy needs a scheme and a host (3.3.1, 3.3.3): said before it's used.
+                let valid = typed.is_empty() || ((typed.starts_with("http://") || typed.starts_with("https://") || typed.starts_with("socks5://")) && typed.split("://").nth(1).is_some_and(|h| !h.is_empty()));
+                let use_it = widgets::labelled_button(ui, "Use", "Use this proxy", Kind::Secondary, 0.0).clicked() || entered;
+                if use_it && !valid {
+                    self.set_status(format!("{typed} isn't a proxy address. Write it like http://host:port."));
+                } else if use_it {
                     let proxy = self.field_proxy.trim().to_string();
                     self.settings.proxy = (!proxy.is_empty()).then_some(proxy.clone());
                     self.save_settings();
@@ -822,7 +867,9 @@ impl LauncherApp {
         let help = if asking { "This cannot be undone." } else { "Clears settings and saved replies from GitHub. Installed apps and your files stay." };
         setting_row(ui, "Reset the launcher", help, true, |ui, _| {
             if !asking {
-                next = widgets::labelled_button(ui, "Reset…", "Reset the launcher… (asks first)", Kind::Secondary, 0.0).clicked();
+                let r = widgets::labelled_button(ui, "Reset…", "Reset the launcher… (asks first)", Kind::Secondary, 0.0);
+                self.take_focus(&FocusTarget::Named("settings-reset".into()), &r);
+                next = r.clicked();
                 return;
             }
             let cancel = widgets::labelled_button(ui, "Cancel", "Cancel, keep the settings", Kind::Secondary, 0.0);
@@ -831,6 +878,8 @@ impl LauncherApp {
             }
             if cancel.clicked() {
                 next = false;
+                // The question goes away: focus goes back to Reset… (2.4.3).
+                self.focus = Some(FocusTarget::Named("settings-reset".into()));
             }
             if widgets::labelled_button(ui, "Reset", "Reset the launcher now", Kind::Danger, 0.0).clicked() {
                 reset = true;
@@ -848,7 +897,7 @@ impl LauncherApp {
             match system::reset() {
                 Ok(()) => {
                     self.settings = crate::settings::Settings::default();
-                    theme::install(ui.ctx(), &self.settings);
+                    theme::install(ui.ctx(), &self.settings, &self.look);
                     ui.ctx().set_zoom_factor(1.0);
                     paths::set_install_folder(None);
                     paths::set_downloads_folder(None);

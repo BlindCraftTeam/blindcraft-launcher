@@ -192,6 +192,11 @@ impl Client {
         Ok(bytes)
     }
 
+    /// GETs a file of at most `max` bytes, every time (no saved copy).
+    pub fn fetch(&self, url: &str, max: u64) -> Result<Vec<u8>, HttpError> {
+        self.fetch_bytes(url, max)
+    }
+
     fn fetch_bytes(&self, url: &str, max: u64) -> Result<Vec<u8>, HttpError> {
         log::line(format!("http: GET {url}"));
         let response = self.files.get(url).call().map_err(|e| match e {

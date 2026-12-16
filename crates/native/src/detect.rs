@@ -124,17 +124,23 @@ const UNINSTALL_KEYS: [&str; 3] = [
 
 /// Windows: the installed-programs entries for this app (`reg query`, current user first).
 pub fn windows_registry_entries(app: &App) -> Vec<RegistryEntry> {
+    windows_programs_named(&app.name)
+}
+
+/// Windows: the installed-programs entries named `name`, or starting with `name` and a space
+/// (`NVDA`, `NVDA 2026.3.3`), current user first.
+pub fn windows_programs_named(name: &str) -> Vec<RegistryEntry> {
     if Os::current() != Some(Os::Windows) {
         return Vec::new();
     }
+    let wanted = name.to_lowercase();
     UNINSTALL_KEYS
         .iter()
         .filter_map(|key| util::run("reg", &["query", key, "/s"]).ok())
         .flat_map(|ran| parse_reg_query(&ran.stdout))
         .filter(|e| {
             let name = e.name.to_lowercase();
-            let app_name = app.name.to_lowercase();
-            name == app_name || name.starts_with(&format!("{app_name} "))
+            name == wanted || name.starts_with(&format!("{wanted} "))
         })
         .collect()
 }

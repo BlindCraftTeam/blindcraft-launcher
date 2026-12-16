@@ -1,6 +1,8 @@
 //! BlindCraft Launcher on the desktop: GitHub, downloads, installs, finding installed apps and
 //! opening them. Everything a step does is written to the log as it happens.
 
+pub mod alert;
+pub mod appearance;
 pub mod detect;
 pub mod download;
 pub mod github;
@@ -9,6 +11,7 @@ pub mod http;
 pub mod install;
 pub mod launch;
 pub mod log;
+pub mod nvda;
 pub mod paths;
 pub mod records;
 pub mod running;

@@ -34,6 +34,7 @@ impl LauncherApp {
                 Dialog::Announcements => close = self.announcements_dialog(ui, first),
                 Dialog::Versions(id) => close = self.versions_dialog(ui, id, first),
                 Dialog::LaunchOptions(id) => close = self.launch_options_dialog(ui, id, first),
+                Dialog::NvdaRemove(key) => close = self.nvda_remove_dialog(ui, key, first),
             }
         });
         if modal.should_close() {
@@ -41,9 +42,18 @@ impl LauncherApp {
             if let Dialog::ConfirmUninstall(id) = &dialog {
                 self.set_status(format!("{} was kept.", self.app_name(id)));
             }
+            if let Dialog::NvdaRemove(key) = &dialog {
+                self.set_status(format!("{} was kept.", self.nvda.name_of(key)));
+            }
         }
         if close && self.dialog.as_ref() == Some(&dialog) {
             self.dialog = None;
+            // Back to the control that opened the dialog, when it said so (2.4.3).
+            if let Some(back) = self.dialog_return.take()
+                && self.focus.is_none()
+            {
+                self.focus = Some(back);
+            }
             if self.focus.is_none() {
                 self.focus = Some(match &dialog {
                     Dialog::ConfirmUninstall(id) | Dialog::ReleaseNotes(id) | Dialog::Versions(id) | Dialog::LaunchOptions(id) => {
@@ -51,6 +61,7 @@ impl LauncherApp {
                     }
                     Dialog::Picture { .. } => FocusTarget::Named("details-top".into()),
                     Dialog::Announcements => FocusTarget::Named("Announcements".into()),
+                    Dialog::NvdaRemove(key) => FocusTarget::Named(format!("nvda:{key}")),
                 });
             }
         }
@@ -109,14 +120,19 @@ impl LauncherApp {
             close.request_focus();
         }
         done |= close.clicked();
-        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
+        let area = egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6);
+        let opened = crate::widgets::keyboard_scroll(ui, area, "Release notes", |ui| {
             if release.notes.trim().is_empty() {
                 a11y::text(ui, "No notes were published with this release.");
+                None
             } else {
                 let (blocks, _) = markdown::parse(&release.notes, &format!("https://raw.githubusercontent.com/{}/HEAD/", entry.app.repo));
-                markdown::show(ui, &blocks, 3);
+                markdown::show(ui, &blocks, 3, true)
             }
         });
+        if let Some(url) = opened {
+            self.open_target(&url);
+        }
         ui.horizontal_wrapped(|ui| {
             if a11y::link(ui, "Open on GitHub").clicked() {
                 self.open_target(&release.page_url.clone());
@@ -143,11 +159,11 @@ impl LauncherApp {
                 close.request_focus();
             }
             done |= close.clicked();
-            if index > 0 && (a11y::button(ui, "Previous picture", "").clicked() || ui.input(|i| i.key_pressed(egui::Key::ArrowLeft))) {
+            if index > 0 && a11y::button(ui, "Previous picture", "").clicked() {
                 self.dialog = Some(Dialog::Picture { id: id.to_string(), index: index - 1 });
                 self.dialog_opened = false;
             }
-            if index + 1 < pictures.len() && (a11y::button(ui, "Next picture", "").clicked() || ui.input(|i| i.key_pressed(egui::Key::ArrowRight))) {
+            if index + 1 < pictures.len() && a11y::button(ui, "Next picture", "").clicked() {
                 self.dialog = Some(Dialog::Picture { id: id.to_string(), index: index + 1 });
                 self.dialog_opened = false;
             }
@@ -171,6 +187,7 @@ impl LauncherApp {
             if first {
                 close.request_focus();
             }
+            self.take_focus(&FocusTarget::Named("announcements-close".into()), &close);
             done |= close.clicked();
             if self.unread_announcements() > 0 && a11y::button(ui, "Mark all read", "").clicked() {
                 for a in &self.announcements {
@@ -178,6 +195,8 @@ impl LauncherApp {
                 }
                 self.save_settings();
                 self.set_status("All announcements marked read.");
+                // The button goes away: focus goes to Close beside it (2.4.3).
+                self.focus = Some(FocusTarget::Named("announcements-close".into()));
             }
         });
         let list: Vec<_> = self.announcements.iter().filter(|a| !self.settings.dismissed_announcements.contains(&a.id)).cloned().collect();
@@ -185,7 +204,8 @@ impl LauncherApp {
             a11y::text(ui, "No announcements.");
             return done;
         }
-        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
+        let area = egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6);
+        crate::widgets::keyboard_scroll(ui, area, "Announcements", |ui| {
             for a in list {
                 let unread = !self.settings.read_announcements.contains(&a.id);
                 a11y::heading(ui, &if unread { format!("{} (unread)", a.title) } else { a.title.clone() }, 3);
@@ -206,11 +226,18 @@ impl LauncherApp {
                     if unread && a11y::button(ui, &format!("Mark read: {}", a.title), "").clicked() {
                         self.settings.read_announcements.insert(a.id.clone());
                         self.save_settings();
+                        self.set_status(format!("{} marked read.", a.title));
+                        // The button goes away: focus goes to Dismiss beside it (2.4.3).
+                        self.focus = Some(FocusTarget::Named(format!("announcement-dismiss:{}", a.id)));
                     }
-                    if a11y::button(ui, &format!("Dismiss: {}", a.title), "").clicked() {
+                    let dismiss = a11y::button(ui, &format!("Dismiss: {}", a.title), "");
+                    self.take_focus(&FocusTarget::Named(format!("announcement-dismiss:{}", a.id)), &dismiss);
+                    if dismiss.clicked() {
                         self.settings.dismissed_announcements.insert(a.id.clone());
                         self.save_settings();
                         self.set_status(format!("{} dismissed.", a.title));
+                        // The announcement goes away: focus goes to Close (2.4.3).
+                        self.focus = Some(FocusTarget::Named("announcements-close".into()));
                     }
                 });
                 ui.separator();
@@ -311,6 +338,8 @@ impl LauncherApp {
         a11y::text(ui, "Options added each time the launcher opens the app. Separate them with spaces; quote a value that has spaces in it.");
         let field = ui.add(egui::TextEdit::singleline(&mut self.field_launch).hint_text("--option value").desired_width(f32::INFINITY));
         a11y::name(ui, &field, "Launch options");
+        // The instructions are read with the field (3.3.2).
+        a11y::describe(ui, &field, "Options added each time the launcher opens the app. Separate them with spaces; quote a value that has spaces in it.");
         a11y::focus_ring(ui, &field);
         if first {
             field.request_focus();
@@ -322,7 +351,13 @@ impl LauncherApp {
         let mut done = false;
         ui.horizontal_wrapped(|ui| {
             let save = ui.add_enabled_ui(problem.is_none(), |ui| a11y::button(ui, "Save", "")).inner;
-            if save.clicked() || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && problem.is_none()) {
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if entered && let Some(p) = &problem {
+                // Enter on a value that can't be used says why, instead of doing nothing (3.3.1).
+                self.set_status(format!("Not saved: {p}"));
+                field.request_focus();
+            }
+            if save.clicked() || (entered && problem.is_none()) {
                 let text = self.field_launch.trim().to_string();
                 if text.is_empty() {
                     self.settings.launch_options.remove(id);

@@ -42,7 +42,7 @@ fn any_process_from(path: &Path) -> bool {
 }
 
 /// Windows: a process with the same program file name (`tasklist`).
-fn windows_image_running(executable: &Path) -> bool {
+pub fn windows_image_running(executable: &Path) -> bool {
     let Some(name) = executable.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return false };
     let filter = format!("IMAGENAME eq {name}");
     util::run("tasklist", &["/FI", &filter, "/FO", "CSV", "/NH"])

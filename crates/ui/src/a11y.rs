@@ -26,6 +26,18 @@ pub fn heading(ui: &mut Ui, text: &str, level: usize) -> Response {
     response
 }
 
+/// A heading only a screen reader meets: a page's name at the top, so heading navigation starts
+/// at level 1 (1.3.1, 2.4.6) without changing how the page looks.
+pub fn page_heading(ui: &mut Ui, text: &str) {
+    let (_, response) = ui.allocate_exact_size(egui::Vec2::ZERO, egui::Sense::hover());
+    let label = text.to_string();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(Role::Heading);
+        node.set_level(1);
+        node.set_label(label);
+    });
+}
+
 /// A paragraph of text that wraps to the window width (1.4.10 Reflow).
 pub fn text(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
     ui.add(egui::Label::new(text).wrap())
@@ -43,6 +55,8 @@ pub fn error(ui: &mut Ui, text: &str) -> Response {
     let response = ui.add(egui::Label::new(RichText::new(format!("Problem: {text}")).color(colour)).wrap());
     let label = format!("Problem: {text}");
     ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(Role::Alert);
+        node.set_live(Live::Assertive);
         node.clear_value();
         node.set_label(label);
     });
@@ -109,10 +123,12 @@ pub fn progress(ui: &mut Ui, label: &str, fraction: f32) -> Response {
             .corner_radius(egui::CornerRadius::same(3)),
     );
     let label = label.to_string();
+    let percent = f64::from((fraction.clamp(0.0, 1.0) * 100.0).round());
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_label(label);
         node.set_min_numeric_value(0.0);
         node.set_max_numeric_value(100.0);
+        node.set_numeric_value(percent);
     });
     response
 }
@@ -127,6 +143,22 @@ pub fn name_container(ui: &Ui, name: &str) {
         .map_or_else(|| ui.unique_id(), |s| s.unique_id);
     let name = name.to_string();
     ui.ctx().accesskit_node_builder(panel, |node| node.set_label(name));
+}
+
+/// Makes the panel a `Ui` belongs to a landmark (the header is a banner), named `name`.
+pub fn landmark(ui: &Ui, role: Role, name: &str) {
+    let panel = ui.stack().iter().find(|s| s.is_panel_ui()).map_or_else(|| ui.unique_id(), |s| s.unique_id);
+    let name = name.to_string();
+    ui.ctx().accesskit_node_builder(panel, |node| {
+        node.set_role(role);
+        node.set_label(name);
+    });
+}
+
+/// Hides text from the screen reader when the thing around it already says it (a table cell named
+/// by its text), so it isn't read twice.
+pub fn said_already(ui: &Ui, response: &Response) {
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_hidden());
 }
 
 /// Gives a control its accessible name when the visible text alone doesn't say enough.

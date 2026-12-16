@@ -14,7 +14,7 @@ use blindcraft_native::shortcut_icon;
 
 use crate::a11y;
 use crate::app::LauncherApp;
-use crate::settings::{Density, LogoStyle, Mode, View};
+use crate::settings::{Density, FontChoice, LogoStyle, Mode, View};
 use crate::theme::{self, Tokens};
 use crate::settings_parts::{divider, note, rows_card, setting_row, stacked_row};
 use crate::widgets::{self, Cell, Kind};
@@ -58,17 +58,23 @@ fn logo_grid(ui: &mut Ui, value: &mut LogoStyle) -> bool {
     ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::RadioGroup).accessibility_label("Logo"), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(gap, gap);
-            for style in LogoStyle::ALL {
-                logo_tile(ui, value, style, size, &t);
+            // One Tab stop, on the chosen logo; the arrow keys, Home and End choose another.
+            let current = LogoStyle::ALL.iter().position(|s| s == value).unwrap_or(0);
+            let group = crate::keys::Roving::new(ui.scope_id().with("logo-styles"), LogoStyle::ALL.len(), current);
+            for (index, style) in LogoStyle::ALL.into_iter().enumerate() {
+                logo_tile(ui, value, style, size, &t, &group, index);
             }
         });
     });
     *value != before
 }
 
-fn logo_tile(ui: &mut Ui, value: &mut LogoStyle, style: LogoStyle, size: egui::Vec2, t: &Tokens) {
+fn logo_tile(ui: &mut Ui, value: &mut LogoStyle, style: LogoStyle, size: egui::Vec2, t: &Tokens, group: &crate::keys::Roving, index: usize) {
     let on = *value == style;
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(size, group.sense(ui, index));
+    if let Some(target) = group.item(ui, index, &resp) {
+        *value = LogoStyle::ALL[target];
+    }
     let stage = rect.with_max_y(rect.bottom() - 24.0);
     let (fill, ink) = match (on, resp.hovered()) {
         (true, _) => (t.segment_selected, t.ink_strong),
@@ -172,7 +178,7 @@ impl LauncherApp {
             });
             let help = "Scales text, controls and icons together. Ctrl and plus or minus do the same.";
             setting_row(ui, "Text size", help, false, |ui, label| {
-                let now = (ui.ctx().zoom_factor() * 100.0).round() as u32;
+                let now = (self.settings.zoom * 100.0).round() as u32;
                 let mut chosen = now;
                 let response = ui
                     .scope(|ui| {
@@ -182,7 +188,7 @@ impl LauncherApp {
                             .width(110.0)
                             .show_ui(ui, |ui| {
                                 for size in TEXT_SIZES {
-                                    ui.selectable_value(&mut chosen, size, format!("{size}%"));
+                                    crate::widgets::option(ui, &mut chosen, size, format!("{size}%"));
                                 }
                             })
                             .response
@@ -193,6 +199,36 @@ impl LauncherApp {
                 if chosen != now {
                     let ctx = ui.ctx().clone();
                     self.set_zoom(&ctx, chosen as f32 / 100.0);
+                }
+            });
+            let system = self.look.text_scale;
+            let help = if (system - 1.0).abs() < 0.001 {
+                "Your system's text size is normal now. When you make it larger, the launcher's text grows with it.".to_string()
+            } else {
+                format!("Your system's text size is {:.0} percent. The launcher's text size is on top of it.", system * 100.0)
+            };
+            let mut follow = self.settings.follow_system_text;
+            if crate::settings_parts::switch_row(ui, &mut follow, "Follow the system's text size", &help, false).changed() {
+                self.settings.follow_system_text = follow;
+                self.save_settings();
+                let ctx = ui.ctx().clone();
+                ctx.set_zoom_factor(self.settings.zoom * self.text_scale());
+                self.set_status(if follow { "Following the system's text size." } else { "Not following the system's text size." });
+            }
+            let font_help = "The launcher's own font, or the font your system uses for its menus and windows.";
+            setting_row(ui, "Font", font_help, false, |ui, _| {
+                let mut font = self.settings.font;
+                let options = [(FontChoice::Launcher, cell("Launcher font")), (FontChoice::System, cell("System font"))];
+                if widgets::choice_cells(ui, "Font", font_help, &mut font, &options) {
+                    self.settings.font = font;
+                    self.save_settings();
+                    let system = (font == FontChoice::System).then(|| self.look.font.clone()).flatten();
+                    theme::use_font(ui.ctx(), system.as_deref());
+                    self.set_status(match (font, &system) {
+                        (FontChoice::System, Some(_)) => "Font: system font.",
+                        (FontChoice::System, None) => "The system's font could not be found, so the launcher font is used.",
+                        (FontChoice::Launcher, _) => "Font: launcher font.",
+                    });
                 }
             });
             setting_row(ui, "Icon size", "Sets app icon size on cards in Apps and Nightly.", true, |ui, _| {
@@ -206,7 +242,7 @@ impl LauncherApp {
             });
         });
         if changed_theme {
-            theme::install(ui.ctx(), &self.settings);
+            theme::install(ui.ctx(), &self.settings, &self.look);
             self.save_settings();
         }
         ui.add_space(14.0);
@@ -231,7 +267,7 @@ impl LauncherApp {
                 let rest = format!(
                     " · {} · {}% · {}",
                     self.settings.density.label(),
-                    (ui.ctx().zoom_factor() * 100.0).round(),
+                    (self.settings.zoom * 100.0).round(),
                     size_label(self.settings.icon_size())
                 );
                 ui.label(egui::RichText::new(rest).size(12.0).color(t.muted));
@@ -343,16 +379,17 @@ impl LauncherApp {
                         let state = shortcut.map_or_else(|| state.to_string(), |s| format!("{state} · {}", s.words()));
                         ui.add(egui::Label::new(egui::RichText::new(state).size(12.0).color(ink)).wrap());
                     });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if custom && widgets::labelled_button(ui, "Reset", &format!("Reset {name}'s icon"), Kind::Secondary, 74.0).clicked() {
-                            reset = Some(id.clone());
-                        }
+                    // Change (or Set icon), then Reset: in the order they are seen (2.4.3).
+                    widgets::right_aligned(ui, &format!("icon-buttons-{id}"), |ui| {
                         let text = if custom { "Change" } else { "Set icon" };
                         let label = if custom { format!("Change {name}'s icon") } else { format!("Set icon for {name}") };
                         let change = widgets::labelled_button(ui, text, &label, Kind::Secondary, 96.0);
                         self.take_focus(&crate::app::FocusTarget::Named(format!("icon:{id}")), &change);
                         if change.clicked() {
                             pick = Some((id.clone(), name.clone()));
+                        }
+                        if custom && widgets::labelled_button(ui, "Reset", &format!("Reset {name}'s icon"), Kind::Secondary, 74.0).clicked() {
+                            reset = Some(id.clone());
                         }
                     });
                 });

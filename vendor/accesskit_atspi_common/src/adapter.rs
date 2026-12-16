@@ -268,7 +268,10 @@ impl<'a> AdapterChangeHandler<'a> {
 
     fn emit_selection_changed(&mut self) {
         for id in self.selection_changed.iter() {
-            if self.removed_nodes.contains(id) {
+            // A list that appeared in this update hasn't changed its selection: without this,
+            // every new tab list (a page shown, a panel closed) made Orca announce its selected
+            // tab, away from where focus was (BlindCraft).
+            if self.removed_nodes.contains(id) || self.added_nodes.contains(id) {
                 continue;
             }
             self.adapter
@@ -483,6 +486,16 @@ impl Adapter {
 
     pub fn root_id(&self) -> FullNodeId {
         self.context.read_tree().state().root_id()
+    }
+
+    // BlindCraft Launcher patch: used by the Table and TableCell tests.
+    #[cfg(test)]
+    pub(crate) fn full_node_id(&self, id: accesskit::NodeId) -> Option<FullNodeId> {
+        self.context
+            .read_tree()
+            .state()
+            .node_by_tree_local_id(id, accesskit::TreeId::ROOT)
+            .map(|node| node.id())
     }
 
     pub fn platform_root(&self) -> PlatformRoot {

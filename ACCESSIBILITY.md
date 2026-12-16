@@ -4,13 +4,16 @@ The Blind Craft Team builds BlindCraft Launcher for blind and low-vision people,
 
 ## Our commitment
 
-BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG) 2.2 at levels A and AA, as applied to desktop software (W3C's WCAG2ICT guidance), and to work fully with the screen reader each person already uses: Orca on Linux, NVDA and Narrator on Windows, and VoiceOver on macOS.
+BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG) 2.2 at levels A and AA, as applied to desktop software (W3C's WCAG2ICT guidance), and the Revised Section 508 Standards for software (Chapter 5) and its documentation (Chapter 6), and to work fully with the screen reader each person already uses: Orca on Linux, NVDA and Narrator on Windows, and VoiceOver on macOS.
 
 ## How BlindCraft Launcher is accessible
 
 **Keyboard**
 - Everything can be done from the keyboard: every page, button, menu, list, dialog and setting is reached with Tab and used with Enter or Space.
-- Esc closes every dialog and menu.
+- A group of choices is one Tab stop: the page tabs, the section tabs on each page, Settings' sections, the view and mode choices and the logo styles. Inside a group, the arrow keys move between the choices, and Home and End go to the first and last.
+- Elsewhere the arrow keys don't move focus, so they are free for your screen reader. Menus, drop-down lists, text fields and sliders use them as usual.
+- Long text that scrolls (an app's details, release notes, What's new, announcements) is a Tab stop of its own: the arrow keys, Page Up, Page Down, Space, Home and End scroll it.
+- Esc closes every dialog and menu. Esc in a text field doesn't close Settings.
 - When a dialog opens, focus goes to its safest button; when it closes, focus goes back to the button that opened it.
 - When an app's "More actions" menu opens, focus goes to its first item, and back to the menu button when it closes.
 - There are no single-key shortcuts that could be pressed by accident.
@@ -19,7 +22,10 @@ BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG)
 - The launcher reports every part of its window to the screen reader through the operating system's accessibility interface (AT-SPI on Linux, UI Automation on Windows, NSAccessibility on macOS).
 - Real headings with levels: the launcher's name, each section and each app or font. A screen reader can jump between them.
 - The window is divided into named areas: the header, the page, and the status area.
-- Apps and fonts are real lists. The table view has real column headers. Pages and settings sections are tabs, and short choices are radio button groups.
+- Apps, fonts and NVDA add-ons are real lists in card view and real tables in table view (the default). A table has a row of column headers, a cell for every column in every row, and its number of rows and columns, so the screen reader's table commands work, and every cell is named by what it shows. The App or Add-on column and the Version column sort when pressed, and the sorted column says which way.
+- In a table, an app's or add-on's name is a button that opens its details; in card view the whole card is. Its description, publisher and version are read with it as its description, so they are heard with Tab alone.
+- An app's or add-on's details open in a panel that the screen reader treats as a modal dialog: the page behind it can't be reached until it closes, Esc closes it, and focus goes back to where you were. Previous and Next move through the list without closing it.
+- Pages and settings sections are tabs, and short choices are radio button groups. The View button is a menu button listing every view, each read as checked or not.
 - Buttons say what they act on: "Install TagCraft", "More actions for ScanCraft", "Remove Abel".
 - Toggle buttons, such as Pin and Favourite, report whether they are on or off. Settings' on/off choices are switches that report their state, and their line of help is read as their description. Progress bars, including the disk bar in Settings › Storage, report their percentage.
 - In Settings › Appearance, the logo styles are a radio group named "Logo", and each style is read by its name ("Wordmark, accent B"). The live preview's sample buttons say in their names that they are samples and what they do.
@@ -33,16 +39,25 @@ BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG)
 
 **Seeing the screen**
 - Light, dark, or the system's own setting. Both color schemes meet the WCAG AA contrast ratios for text, controls and the focus ring.
+- High contrast follows your system: Windows' contrast themes (with their own colors) and the high-contrast setting of GNOME or KDE. In high contrast every text, edge and the focus ring uses the theme's text or highlight color at full strength; nothing is shaded. Turning it on or off in the system takes effect within a few seconds and is announced.
+- Text size follows your system's text size (Windows' "Make text bigger", GNOME's text scaling, KDE's font size) on top of the launcher's own (Settings › Appearance › Follow the system's text size, on to start with).
+- Font: the launcher's own font, or your system's interface font (Settings › Appearance › Font).
+- The text cursor is as thick as your system sets it (Windows' text cursor thickness).
 - Text and controls can be made larger, up to three times normal size (Settings › Appearance › Text size, or Ctrl and plus or minus), and the spacing can be changed (Density). A size set with Ctrl and plus or minus is announced and kept for next time, the same as one chosen in Settings. Text size scales text, controls and icons together, so text never spills out of its control.
+- At large text sizes nothing is cut off: the page tabs move to a second header row, toolbar buttons move to a row of their own, link rows wrap, and a table wider than the window scrolls sideways, with the focused control always scrolled into view. The window opens at 800 by 600 at every text size and can't be made smaller.
 - Emoji in release notes and app descriptions are shown as emoji, not as empty boxes.
 - The status line at the bottom wraps onto more lines when it needs them, so a long message is never cut off.
 - A clear focus ring always shows where you are, and the focused control is scrolled into view so it is never hidden.
-- The window works down to 320 pixels wide without sideways scrolling: the table turns into one column of cards on narrow windows.
 - An app's state ("Installed", "Update available", "Coming soon") is always written in words, never shown by color alone.
 
 **Nothing timed, nothing moving**
 - Nothing you need to do has a time limit, and nothing moves on its own except download progress, which can also be read as a number.
 - Notifications about updates are also written in the launcher's status line, so nothing exists only in a notification.
+
+**NVDA add-ons**
+- The NVDA page lists the NVDA Add-on Store's add-ons and add-ons from GitHub, by category, as a table or cards, and works like the Apps page: details, sorting, a "More actions" menu, Check for updates and Update all.
+- Install, Update and Remove say which add-on they act on. Remove asks first, with "Keep" focused. While NVDA runs, changes wait for its restart, and the page offers "Restart NVDA now".
+- Without NVDA on the computer, each add-on has a Download button that saves its file to the Downloads folder.
 
 **Fonts**
 - The Fonts page lists each font with its category, number of styles, source, designer, licence and size in words, so no one needs to see a sample to choose.
@@ -61,4 +76,4 @@ We want to hear from you about BlindCraft Launcher's accessibility: anything tha
 
 Please open an issue at https://github.com/BlindCraftTeam/blindcraft-launcher/issues. If you use a screen reader, please tell us which one, its version, and your operating system.
 
-This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 15, 2026, for version 0.1.3.
+This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 15, 2026, for version 0.1.4.

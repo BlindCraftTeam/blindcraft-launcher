@@ -14,6 +14,9 @@ mod node;
 mod rect;
 #[cfg(feature = "simplified-api")]
 pub mod simplified;
+// BlindCraft Launcher patch: AT-SPI Table and TableCell.
+mod table;
+mod table_tree;
 mod text_attributes;
 mod util;
 
@@ -30,4 +33,5 @@ pub use error::*;
 pub use events::*;
 pub use node::{CacheNode, NodeIdOrRoot, PlatformNode, PlatformRoot};
 pub use rect::*;
+pub use table::CellExtents;
 pub use util::WindowBounds;

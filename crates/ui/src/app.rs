@@ -120,6 +120,8 @@ pub enum Page {
     #[default]
     Apps,
     Fonts,
+    /// NVDA add-ons from the NVDA Add-on Store.
+    Nvda,
     /// Pre-releases installed beside the stable copies (when Nightly builds are on).
     Nightly,
 }
@@ -131,6 +133,8 @@ pub(crate) enum Screen {
     Catalog,
     /// One app's details page, on one of its tabs.
     Details { id: String, tab: crate::details::Tab },
+    /// One NVDA add-on's details, over the NVDA page.
+    NvdaDetails { key: String },
     Settings(crate::settings_page::Section),
 }
 
@@ -145,6 +149,8 @@ pub(crate) enum Dialog {
     /// Choose version: every release of an app.
     Versions(String),
     LaunchOptions(String),
+    /// "Remove X?" for an NVDA add-on, by its key.
+    NvdaRemove(String),
 }
 
 /// Where keyboard focus goes next, after a step changes what's on screen.
@@ -176,6 +182,13 @@ pub struct LauncherApp {
     pub(crate) screen: Screen,
     pub(crate) dialog: Option<Dialog>,
     pub(crate) dialog_opened: bool,
+    /// Where focus goes when the open dialog closes: the control that opened it, when that isn't
+    /// the app's "…" menu (2.4.3).
+    pub(crate) dialog_return: Option<FocusTarget>,
+    /// Frames a focus target has waited for its control; one whose control never appears is dropped.
+    pub(crate) focus_frames: u32,
+    /// The window title last set: it names the page or screen shown (2.4.2).
+    pub(crate) window_title: String,
     pub(crate) focus: Option<FocusTarget>,
     pub(crate) search: String,
     pub(crate) search_changed: Option<Instant>,
@@ -203,6 +216,8 @@ pub struct LauncherApp {
     pub(crate) last_update_count: Option<usize>,
     /// The Fonts page.
     pub(crate) fonts: crate::fonts::Fonts,
+    /// The NVDA page.
+    pub(crate) nvda: crate::nvda_page::NvdaAddons,
     /// Which apps the toolbar's All apps / BlindCraft / Community tabs show.
     pub(crate) origin: crate::chrome::Origin,
     /// The person's own icons, by app id (Settings › Appearance › Custom app icons).
@@ -214,14 +229,36 @@ pub struct LauncherApp {
     pub(crate) measuring_sizes: bool,
     /// The app being moved to another folder, while it is.
     pub(crate) moving: Option<String>,
+    /// The system's appearance settings (high contrast, text size, font, text cursor), read again
+    /// every few seconds on a thread so changes show without a restart.
+    pub(crate) look: blindcraft_native::appearance::SystemLook,
+    look_rx: Option<Receiver<blindcraft_native::appearance::SystemLook>>,
+    look_at: Instant,
+    /// The text size the window's sizes were last set for.
+    sized_for_zoom: Option<f32>,
+    /// The window's size in screen pixels, as last logged.
+    logged_size: egui::Vec2,
 }
+
+/// The window's opening and smallest size, in the screen's own units at every text size (the
+/// owner, 2026-12-15: open at 800 by 600, never smaller).
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(800.0, 600.0);
+
+/// How often the system's appearance settings are read again.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
 
 impl LauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>, hooks: Hooks) -> Self {
         let settings = Settings::load();
+        let look = blindcraft_native::appearance::read();
+        log::line(format!("appearance: {look:?}"));
         theme::install_fonts(&cc.egui_ctx);
-        theme::install(&cc.egui_ctx, &settings);
-        cc.egui_ctx.set_zoom_factor(settings.zoom);
+        if settings.font == crate::settings::FontChoice::System {
+            theme::use_font(&cc.egui_ctx, look.font.as_deref());
+        }
+        theme::install(&cc.egui_ctx, &settings, &look);
+        let scale = if settings.follow_system_text { look.text_scale } else { 1.0 };
+        cc.egui_ctx.set_zoom_factor(settings.zoom * scale);
         let (tx, rx) = channel();
         let mut app = Self {
             client: Arc::new(Client::with_proxy(paths::cache_dir(), settings.proxy.as_deref())),
@@ -239,6 +276,9 @@ impl LauncherApp {
             screen: Screen::Catalog,
             dialog: None,
             dialog_opened: false,
+            dialog_return: None,
+            focus_frames: 0,
+            window_title: String::new(),
             focus: None,
             search: String::new(),
             search_changed: None,
@@ -260,12 +300,18 @@ impl LauncherApp {
             quitting: false,
             last_update_count: None,
             fonts: crate::fonts::Fonts::default(),
+            nvda: crate::nvda_page::NvdaAddons::default(),
             origin: crate::chrome::Origin::All,
             custom_icons: BTreeMap::new(),
             shortcut_icons: BTreeMap::new(),
             app_sizes: None,
             measuring_sizes: false,
             moving: None,
+            look,
+            look_rx: None,
+            look_at: Instant::now(),
+            sized_for_zoom: None,
+            logged_size: egui::Vec2::ZERO,
         };
         for (id, image) in crate::custom_icons::load_all() {
             app.set_custom_icon(&cc.egui_ctx, &id, Some(image));
@@ -675,9 +721,65 @@ impl LauncherApp {
         }
     }
 
+    /// The system's text size, when the launcher follows it.
+    pub(crate) fn text_scale(&self) -> f32 {
+        if self.settings.follow_system_text { self.look.text_scale } else { 1.0 }
+    }
+
+    /// Reads the system's appearance settings again when due, and follows any change.
+    fn follow_system_look(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.look_rx {
+            match rx.try_recv() {
+                Ok(look) => {
+                    self.look_rx = None;
+                    if look != self.look {
+                        self.apply_look(ctx, look);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.look_rx = None,
+            }
+        } else if self.look_at.elapsed() >= LOOK_EVERY {
+            self.look_at = Instant::now();
+            let (tx, rx) = channel();
+            let wake = ctx.clone();
+            if std::thread::Builder::new()
+                .name("system-look".into())
+                .spawn(move || {
+                    let _ = tx.send(blindcraft_native::appearance::read());
+                    wake.request_repaint();
+                })
+                .is_ok()
+            {
+                self.look_rx = Some(rx);
+            }
+        }
+        ctx.request_repaint_after(LOOK_EVERY);
+    }
+
+    /// Follows new system appearance settings: colours, cursor, font and text size, saying when
+    /// high contrast or the text size changed.
+    pub(crate) fn apply_look(&mut self, ctx: &egui::Context, look: blindcraft_native::appearance::SystemLook) {
+        log::line(format!("appearance: now {look:?}"));
+        let old = std::mem::replace(&mut self.look, look);
+        if old.high_contrast != self.look.high_contrast || old.caret_width != self.look.caret_width {
+            theme::install(ctx, &self.settings, &self.look);
+            if old.high_contrast.is_some() != self.look.high_contrast.is_some() {
+                self.set_status(if self.look.high_contrast.is_some() { "High contrast is on." } else { "High contrast is off." });
+            }
+        }
+        if old.font != self.look.font && self.settings.font == crate::settings::FontChoice::System {
+            theme::use_font(ctx, self.look.font.as_deref());
+        }
+        if (old.text_scale - self.look.text_scale).abs() > 0.001 && self.settings.follow_system_text {
+            ctx.set_zoom_factor(self.settings.zoom * self.look.text_scale);
+            self.set_status(format!("Following the system's text size: {:.0} percent.", self.look.text_scale * 100.0));
+        }
+    }
+
     pub(crate) fn set_zoom(&mut self, ctx: &egui::Context, zoom: f32) {
         let zoom = ((zoom * 20.0).round() / 20.0).clamp(MIN_ZOOM, MAX_ZOOM);
-        ctx.set_zoom_factor(zoom);
+        ctx.set_zoom_factor(zoom * self.text_scale());
         self.settings.zoom = zoom;
         self.save_settings();
         self.set_status(format!("Text size {:.0} percent.", zoom * 100.0));
@@ -813,6 +915,10 @@ impl LauncherApp {
                     let newer = release.filter(|r| matches!((&r.version, &ours), (Some(theirs), Some(ours)) if theirs > ours));
                     if newer.as_ref().map(|r| &r.tag) != self.launcher_update.as_ref().map(|r| &r.tag) {
                         self.launcher_update_dismissed = false;
+                        // Said when it appears, not only shown (4.1.3).
+                        if let Some(r) = &newer {
+                            self.set_status(format!("{} {} is available. The update is at the top of the Apps page.", blindcraft_core::catalog::LAUNCHER_NAME, r.version_text()));
+                        }
                     }
                     self.launcher_update = newer;
                 }
@@ -992,12 +1098,35 @@ pub(crate) fn ago_text(then: i64, now: i64) -> String {
 }
 
 impl eframe::App for LauncherApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::keys::filter_input(ctx, raw_input);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
+        self.follow_system_look(ctx);
+        // egui gives window sizes in its own points, which grow with the text size: at 200% the
+        // window would open at 1600 by 1200 and could never be made smaller, and at 300% it would
+        // be wider than most screens. So the sizes are divided by the text size, here and each
+        // time it changes (1.4.4).
+        let zoom = ctx.zoom_factor();
+        if self.sized_for_zoom.is_none_or(|z| (z - zoom).abs() > 0.001) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(WINDOW_SIZE / zoom));
+            if self.sized_for_zoom.is_none() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(WINDOW_SIZE / zoom));
+            }
+            self.sized_for_zoom = Some(zoom);
+        }
+        let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
+        if (pixels - self.logged_size).length() > 1.0 {
+            self.logged_size = pixels;
+            log::line(format!("window: {:.0} by {:.0} pixels, text size {:.0} percent", pixels.x, pixels.y, zoom * 100.0));
+        }
         self.sync_shortcut_icons();
         // Ctrl and plus, minus or 0 are egui's own zoom keys: take what they set, keep it within
-        // 75–300%, save it, and announce it, as the Text size setting does.
-        let zoom = ctx.zoom_factor();
+        // 75–300%, save it, and announce it, as the Text size setting does. The system's text size
+        // is on top of it, so it is taken out first.
+        let zoom = ctx.zoom_factor() / self.text_scale();
         if (zoom - self.settings.zoom).abs() > 0.001 {
             self.set_zoom(ctx, zoom);
         }
@@ -1007,7 +1136,7 @@ impl eframe::App for LauncherApp {
             self.start_check(ctx, true);
         }
         ctx.request_repaint_after(Duration::from_secs(30));
-        let zoom = ctx.zoom_factor();
+        let zoom = ctx.zoom_factor() / self.text_scale();
         if (zoom - self.settings.zoom).abs() > 0.001 {
             self.settings.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
             self.save_settings();
@@ -1050,33 +1179,40 @@ impl eframe::App for LauncherApp {
         // The header bar, a hairline under it.
         let header_has_search = egui::Panel::top("header")
             .frame(egui::Frame::new().fill(t.top_bar).stroke(egui::Stroke::new(1.0, t.border_top_bar_edge)))
-            .exact_size(crate::chrome::HEADER_H)
+            .exact_size(crate::chrome::header_height(&ctx, ctx.content_rect().width()))
             .resizable(false)
             .show(ui, |ui| {
-                crate::a11y::name_container(ui, "Header");
-                self.header(ui)
+                // The header is the window's banner landmark (1.3.1, 2.4.1).
+                crate::a11y::landmark(ui, egui::accesskit::Role::Banner, "Header");
+                // While an app's details are open the panel is modal: the header can't be reached (2.4.3).
+                let details_open = matches!(self.screen, Screen::Details { .. } | Screen::NvdaDetails { .. });
+                ui.add_enabled_ui(!details_open, |ui| self.header(ui)).inner
             })
             .inner;
-        // The footer bar. It is drawn before the page so it keeps its place at the bottom; the
-        // screen reader still reads the header, the page, then the footer (1.3.2).
-        egui::Panel::bottom("footer")
-            .frame(egui::Frame::new().fill(t.bg).inner_margin(egui::Margin::symmetric(20, 0)))
+        // The footer bar's place at the bottom. egui needs the panel before the page, but its
+        // contents are drawn after the page (below), so Tab and the screen reader reach the
+        // header, the page, then the footer (1.3.2, 2.4.3).
+        let footer_rect = egui::Panel::bottom("footer")
+            .frame(egui::Frame::new().fill(t.bg))
             .exact_size(crate::chrome::FOOTER_H.max(ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("footer-text-height"))).unwrap_or(0.0) + 18.0))
             .resizable(false)
             .show(ui, |ui| {
-                ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::ContentInfo).accessibility_label("Status"), |ui| {
-                    self.footer(ui);
-                });
-            });
+                let rect = ui.max_rect();
+                ui.allocate_rect(rect, egui::Sense::hover());
+                rect
+            })
+            .inner;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
             let room = ui.available_rect_before_wrap();
             let pad = crate::chrome::side_padding(room.width());
             let rail = egui::Rect::from_min_max(egui::pos2(room.left() + pad, room.top()), egui::pos2(room.right() - pad, room.bottom()));
             let name = match (&self.screen, self.page) {
                 (Screen::Details { .. }, _) => "App details",
+                (Screen::NvdaDetails { .. }, _) => "Add-on details",
                 (Screen::Settings(_), _) => "Settings",
                 (Screen::Catalog, Page::Apps) => "Apps",
                 (Screen::Catalog, Page::Fonts) => "Fonts",
+                (Screen::Catalog, Page::Nvda) => "NVDA add-ons",
                 (Screen::Catalog, Page::Nightly) => "Nightly",
             };
             ui.scope_builder(egui::UiBuilder::new().max_rect(room).accessibility_role(egui::accesskit::Role::Main).accessibility_label(name), |ui| {
@@ -1093,6 +1229,16 @@ impl eframe::App for LauncherApp {
                                 self.fonts_page(ui);
                             });
                         }
+                        Page::Nvda => {
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                                if !header_has_search {
+                                    ui.add_space(16.0);
+                                    self.search_field(ui, ui.available_width());
+                                }
+                                ui.add_space(if header_has_search { 24.0 } else { 12.0 });
+                                self.nvda_page(ui);
+                            });
+                        }
                         Page::Nightly => {
                             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                                 ui.add_space(24.0);
@@ -1103,9 +1249,26 @@ impl eframe::App for LauncherApp {
                     // The details panel is drawn over the Apps page.
                     Screen::Details { id, tab } => {
                         // The page behind the panel takes no clicks or focus, so Tab stays in the
-                        // panel (2.4.3); it is dimmed under the panel's scrim.
-                        ui.add_enabled_ui(false, |ui| self.apps_page(ui, room, rail, header_has_search));
+                        // panel (2.4.3); it is dimmed under the panel's scrim, and hidden from the
+                        // screen reader, which meets only the panel (1.3.2, 4.1.2).
+                        let behind = ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::GenericContainer), |ui| {
+                            ui.add_enabled_ui(false, |ui| self.apps_page(ui, room, rail, header_has_search));
+                        });
+                        ui.ctx().accesskit_node_builder(behind.response.id, |node| node.set_hidden());
                         self.details_page(ui, room, &id, tab);
+                    }
+                    // An add-on's details, over the NVDA page, the same way.
+                    Screen::NvdaDetails { key } => {
+                        let behind = ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::GenericContainer), |ui| {
+                            ui.add_enabled_ui(false, |ui| {
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+                                    ui.add_space(24.0);
+                                    self.nvda_page(ui);
+                                });
+                            });
+                        });
+                        ui.ctx().accesskit_node_builder(behind.response.id, |node| node.set_hidden());
+                        self.nvda_details(ui, room, &key);
                     }
                     Screen::Settings(section) => {
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
@@ -1116,7 +1279,52 @@ impl eframe::App for LauncherApp {
                 }
             });
         });
+        egui::Area::new(egui::Id::unique("footer-content"))
+            .fixed_pos(footer_rect.min)
+            .constrain(false)
+            .order(egui::Order::Background)
+            .show(&ctx, |ui| {
+                let inner = footer_rect.shrink2(egui::vec2(20.0, 0.0));
+                ui.set_min_size(inner.size() + egui::vec2(40.0, 0.0));
+                let details_open = matches!(self.screen, Screen::Details { .. } | Screen::NvdaDetails { .. });
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .accessibility_role(egui::accesskit::Role::ContentInfo)
+                        .accessibility_label("Status"),
+                    // The footer's link can't be reached while an app's details are open (2.4.3).
+                    |ui| ui.add_enabled_ui(!details_open, |ui| self.footer(ui)),
+                );
+            });
         self.dialogs(&ctx);
+        crate::keys::restore_after_escape(&ctx, self.focus.is_some());
+        // The window title names what's shown, so the screen reader says where you are (2.4.2).
+        let place = match (&self.screen, self.page) {
+            (Screen::Details { id, .. }, _) => format!("{} details", self.app_name(id)),
+            (Screen::NvdaDetails { key }, _) => format!("{} details", self.nvda.name_of(key)),
+            (Screen::Settings(s), _) => format!("Settings, {}", s.label()),
+            (Screen::Catalog, Page::Apps) => "Apps".to_string(),
+            (Screen::Catalog, Page::Fonts) => "Fonts".to_string(),
+            (Screen::Catalog, Page::Nvda) => "NVDA add-ons".to_string(),
+            (Screen::Catalog, Page::Nightly) => "Nightly".to_string(),
+        };
+        let title = format!("{place} – {}", blindcraft_core::catalog::LAUNCHER_NAME);
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
+        // A focus target whose control never appears (the item left the list) is dropped, so it
+        // can't pull focus somewhere unexpected later (2.4.3).
+        if self.focus.is_some() {
+            self.focus_frames += 1;
+            if self.focus_frames > 30 {
+                log::line(format!("focus: {:?} never appeared; dropped", self.focus));
+                self.focus = None;
+                self.focus_frames = 0;
+            }
+        } else {
+            self.focus_frames = 0;
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

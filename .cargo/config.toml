@@ -1,0 +1,8 @@
+# Windows: the C runtime is built into the program, so it starts on a Windows without
+# Microsoft's Visual C++ runtime installed. Without this, BlindCraft Launcher 0.1.3 stopped at
+# start with "VCRUNTIME140.dll was not found" on Windows 10 X-Lite (2026-12-15).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

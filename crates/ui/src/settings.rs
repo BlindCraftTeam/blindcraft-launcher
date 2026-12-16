@@ -97,6 +97,14 @@ impl Mode {
     }
 }
 
+/// The font for the launcher's text: its own (Figtree) or the system's interface font.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FontChoice {
+    #[default]
+    Launcher,
+    System,
+}
+
 /// How much room controls get.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Density {
@@ -232,8 +240,14 @@ pub struct Settings {
     // ---- appearance ----
     pub mode: Mode,
     pub density: Density,
-    /// Text and control size, 1.0 = normal.
+    /// Text and control size, 1.0 = normal. The system's text size multiplies it when
+    /// `follow_system_text` is on.
     pub zoom: f32,
+    /// Follow the system's text size (Windows' "Make text bigger", GNOME's text scaling, KDE's
+    /// font size) on top of `zoom` (Section 508 503.2).
+    pub follow_system_text: bool,
+    /// The launcher's font or the system's.
+    pub font: FontChoice,
     pub show_icons: bool,
     /// The header's logo.
     pub logo: LogoStyle,
@@ -268,7 +282,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            view: View::default(),
+            // The table is the default view (the owner, 2026-12-15); cards stay Medium when chosen.
+            view: View::Table,
             sort: Sort::default(),
             pinned: Vec::new(),
             hidden: BTreeSet::new(),
@@ -290,6 +305,8 @@ impl Default for Settings {
             mode: Mode::System,
             density: Density::Comfortable,
             zoom: 1.0,
+            follow_system_text: true,
+            font: FontChoice::Launcher,
             show_icons: true,
             logo: LogoStyle::default(),
             card_size: View::Medium,
@@ -458,6 +475,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"zoom":1.5,"keep_in_tray":true,"notify":false}"#).unwrap();
         assert_eq!(s.zoom, 1.5);
         assert!(s.keep_in_tray);
-        assert_eq!(s.view, View::Medium);
+        // A file with no view chosen gets the default view, the table.
+        assert_eq!(s.view, View::Table);
     }
 }
