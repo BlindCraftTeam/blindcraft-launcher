@@ -642,9 +642,8 @@ impl LauncherApp {
         }
         self.readmes.insert(entry.app.id.clone(), Readme::Loading);
         let (client, tx, ctx) = (self.client.clone(), self.tx.clone(), ctx.clone());
-        let (id, repo) = (entry.app.id.clone(), entry.app.repo.clone());
+        let (id, repo, url) = (entry.app.id.clone(), entry.app.repo.clone(), entry.app.readme_url());
         std::thread::spawn(move || {
-            let url = format!("https://raw.githubusercontent.com/{repo}/HEAD/README.md");
             let result = client.get_api(&url).map(|r| r.body).map_err(|e| e.to_string());
             let _ = tx.send(crate::app::Msg::Readme { id, repo, result });
             ctx.request_repaint();

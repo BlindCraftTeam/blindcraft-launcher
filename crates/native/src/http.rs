@@ -8,6 +8,16 @@
 //!
 //! A "not changed" answer still counts against GitHub's limit for a launcher that isn't signed
 //! in, so the ETags save bytes, not requests.
+//!
+//! The catalog: a GitHub Actions workflow in the launcher's repository asks GitHub everything the
+//! launcher shows and puts the replies in one file, `catalog.json` ([`catalog::CATALOG_URL`]).
+//! Once the launcher has that file, every GitHub address it asks for is answered from it, and it
+//! never asks GitHub's API itself: the only request is for the catalog, sent with its ETag so an
+//! unchanged catalog costs a few bytes, and it doesn't count against GitHub's API limit. An old
+//! catalog is still used, marked as an old copy. Without any catalog yet (the first start with
+//! no connection to the catalog), GitHub is asked directly, as above.
+//!
+//! [`catalog::CATALOG_URL`]: blindcraft_core::catalog::CATALOG_URL
 
 use std::fs;
 use std::io::Read;
@@ -104,6 +114,44 @@ impl Ask {
 
 pub use crate::github_budget::Priority;
 
+/// The catalog file: every GitHub address the launcher asks for, with GitHub's reply (`None`
+/// for an address GitHub answered with "not found").
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CatalogFile {
+    pub version: u32,
+    /// When the workflow built it (Unix seconds).
+    pub built_at: i64,
+    pub replies: std::collections::BTreeMap<String, Option<String>>,
+}
+
+/// The catalog as kept on disk with its ETag.
+#[derive(Default, Serialize, Deserialize)]
+struct SavedCatalog {
+    etag: Option<String>,
+    catalog: Option<CatalogFile>,
+}
+
+/// A catalog older than this is shown as an old copy (it is still used).
+pub const CATALOG_OLD_AFTER: i64 = 6 * 60 * 60;
+/// How often the launcher asks whether the catalog has changed: on an automatic check, and on a
+/// check the person asked for.
+const CATALOG_EVERY: i64 = 10 * 60;
+const CATALOG_EVERY_ASKED: i64 = 30;
+/// The catalog is refused when larger than this.
+const MAX_CATALOG_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Default)]
+struct CatalogState {
+    saved: SavedCatalog,
+    /// When the launcher last asked for the catalog (Unix seconds).
+    tried_at: i64,
+}
+
+/// Whether `url` is GitHub's: the API, raw files, or github.com.
+fn is_github(url: &str) -> bool {
+    ["https://api.github.com/", "https://raw.githubusercontent.com/", "https://github.com/"].iter().any(|p| url.starts_with(p))
+}
+
 pub struct Client {
     api: ureq::Agent,
     files: ureq::Agent,
@@ -114,6 +162,16 @@ pub struct Client {
     budget: crate::github_budget::GitHubBudget,
     /// For reading where github.com's "latest release" address points, without following it.
     no_redirect: ureq::Agent,
+    catalog: Mutex<CatalogState>,
+    /// The catalog builder's mode: GitHub is asked directly with this token, nothing is saved,
+    /// and every reply is recorded for the catalog.
+    recording: Option<Recording>,
+}
+
+struct Recording {
+    token: Option<String>,
+    replies: Mutex<std::collections::BTreeMap<String, Option<String>>>,
+    errors: Mutex<Vec<String>>,
 }
 
 impl Default for Client {
@@ -171,7 +229,123 @@ impl Client {
             .redirects(0)
             .build();
         let budget = crate::github_budget::GitHubBudget::load(cache_dir.join("github-budget.json"), crate::github_budget::LIMIT);
-        Self { api, files, cache_dir, held_until: Mutex::new(held), budget, no_redirect }
+        let saved: SavedCatalog = fs::read(cache_dir.join("catalog.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if let Some(c) = &saved.catalog {
+            log::line(format!("catalog: saved copy from {}, {} replies", local_time(c.built_at), c.replies.len()));
+        }
+        let catalog = Mutex::new(CatalogState { saved, tried_at: 0 });
+        Self { api, files, cache_dir, held_until: Mutex::new(held), budget, no_redirect, catalog, recording: None }
+    }
+
+    /// The catalog builder's client: asks GitHub directly (with `token`, when given, for GitHub's
+    /// higher limit), keeps nothing on disk in `cache_dir` it reads back, and records every reply.
+    pub fn recording(cache_dir: PathBuf, token: Option<String>) -> Self {
+        let mut client = Self::with_proxy(cache_dir, None);
+        client.catalog = Mutex::new(CatalogState::default());
+        client.recording = Some(Recording { token, replies: Mutex::new(Default::default()), errors: Mutex::new(Vec::new()) });
+        client
+    }
+
+    /// The builder's recorded replies, and the requests that failed (anything but "not found").
+    pub fn recorded(&self) -> (std::collections::BTreeMap<String, Option<String>>, Vec<String>) {
+        match &self.recording {
+            Some(r) => (r.replies.lock().map(|m| m.clone()).unwrap_or_default(), r.errors.lock().map(|e| e.clone()).unwrap_or_default()),
+            None => Default::default(),
+        }
+    }
+
+    fn record(&self, url: &str, result: &Result<String, HttpError>) {
+        let Some(r) = &self.recording else { return };
+        match result {
+            Ok(body) => {
+                if let Ok(mut m) = r.replies.lock() {
+                    m.insert(url.to_string(), Some(body.clone()));
+                }
+            }
+            Err(HttpError::NotFound) => {
+                if let Ok(mut m) = r.replies.lock() {
+                    m.insert(url.to_string(), None);
+                }
+            }
+            Err(e) => {
+                if let Ok(mut errors) = r.errors.lock() {
+                    errors.push(format!("{url}: {e}"));
+                }
+            }
+        }
+    }
+
+    /// When the catalog in use was built, if there is one.
+    pub fn catalog_built_at(&self) -> Option<DateTime<Local>> {
+        let state = self.catalog.lock().ok()?;
+        state.saved.catalog.as_ref().and_then(|c| Local.timestamp_opt(c.built_at, 0).single())
+    }
+
+    /// Asks for the catalog when it hasn't been asked for in a while (sooner when the person
+    /// asked to check), with its ETag.
+    fn refresh_catalog(&self, asked: bool) {
+        if self.recording.is_some() {
+            return;
+        }
+        let Ok(mut state) = self.catalog.lock() else { return };
+        let now = Local::now().timestamp();
+        let every = if asked { CATALOG_EVERY_ASKED } else { CATALOG_EVERY };
+        if now - state.tried_at < every && now >= state.tried_at {
+            return;
+        }
+        state.tried_at = now;
+        // BLINDCRAFT_CATALOG_URL reads a catalog from elsewhere (testing a new one).
+        let url = std::env::var("BLINDCRAFT_CATALOG_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| blindcraft_core::catalog::CATALOG_URL.to_string());
+        let mut request = self.files.get(&url);
+        if state.saved.catalog.is_some()
+            && let Some(etag) = &state.saved.etag
+        {
+            request = request.set("If-None-Match", etag);
+        }
+        log::line(format!("catalog: GET {url}"));
+        match request.call() {
+            Ok(r) if r.status() == 304 => log::line("catalog: unchanged"),
+            Ok(r) => {
+                let etag = r.header("etag").map(str::to_string);
+                let mut bytes = Vec::new();
+                if let Err(e) = r.into_reader().take(MAX_CATALOG_BYTES).read_to_end(&mut bytes) {
+                    log::line(format!("catalog: not read: {e}"));
+                    return;
+                }
+                match serde_json::from_slice::<CatalogFile>(&bytes) {
+                    Ok(c) if c.version == 1 => {
+                        log::line(format!("catalog: built {}, {} replies, {} bytes", local_time(c.built_at), c.replies.len(), bytes.len()));
+                        state.saved = SavedCatalog { etag, catalog: Some(c) };
+                        if let Ok(text) = serde_json::to_vec(&state.saved) {
+                            let _ = crate::util::write_atomic(&self.cache_dir.join("catalog.json"), &text);
+                        }
+                    }
+                    Ok(c) => log::line(format!("catalog: version {} is newer than this launcher reads; kept the one it has", c.version)),
+                    Err(e) => log::line(format!("catalog: could not be read: {e}")),
+                }
+            }
+            Err(e) => log::line(format!("catalog: not reached, using {}: {e}", if state.saved.catalog.is_some() { "the saved copy" } else { "GitHub directly" })),
+        }
+    }
+
+    /// The catalog's answer for a GitHub address: `None` when there is no catalog (GitHub is
+    /// asked directly then).
+    fn from_catalog(&self, url: &str, asked: bool) -> Option<Result<Reply, HttpError>> {
+        if self.recording.is_some() || !is_github(url) {
+            return None;
+        }
+        self.refresh_catalog(asked);
+        let state = self.catalog.lock().ok()?;
+        let catalog = state.saved.catalog.as_ref()?;
+        let old = Local::now().timestamp() - catalog.built_at > CATALOG_OLD_AFTER;
+        Some(match catalog.replies.get(url) {
+            Some(Some(body)) => Ok(Reply { body: body.clone(), stale: old }),
+            Some(None) => Err(HttpError::NotFound),
+            None => {
+                log::line(format!("catalog: {url} isn't in the catalog"));
+                Err(HttpError::Body("this isn't in the launcher's list from GitHub yet; the list is updated every 30 minutes".into()))
+            }
+        })
     }
 
     /// GETs a file (a picture) of at most `max` bytes. Kept on disk for a week, so a picture is
@@ -192,9 +366,17 @@ impl Client {
         Ok(bytes)
     }
 
-    /// GETs a file of at most `max` bytes, every time (no saved copy).
+    /// GETs a file of at most `max` bytes, every time (no saved copy). A GitHub file is answered
+    /// from the catalog when there is one.
     pub fn fetch(&self, url: &str, max: u64) -> Result<Vec<u8>, HttpError> {
-        self.fetch_bytes(url, max)
+        if let Some(reply) = self.from_catalog(url, false) {
+            return reply.map(|r| r.body.into_bytes());
+        }
+        let result = self.fetch_bytes(url, max);
+        if self.recording.is_some() && is_github(url) {
+            self.record(url, &result.as_ref().map(|b| String::from_utf8_lossy(b).into_owned()).map_err(Clone::clone));
+        }
+        result
     }
 
     fn fetch_bytes(&self, url: &str, max: u64) -> Result<Vec<u8>, HttpError> {
@@ -260,7 +442,19 @@ impl Client {
     /// can't be asked or can't be reached, the saved reply is returned marked `stale`, or the
     /// error when there's none.
     pub fn get_api_as(&self, url: &str, ask: Ask) -> Result<Reply, HttpError> {
-        let saved = self.load_saved(url);
+        if let Some(reply) = self.from_catalog(url, ask.priority == Priority::User) {
+            return reply;
+        }
+        if self.recording.is_some() {
+            let result = self.ask_github(url, ask);
+            self.record(url, &result.as_ref().map(|r| r.body.clone()).map_err(Clone::clone));
+            return result;
+        }
+        self.ask_github(url, ask)
+    }
+
+    fn ask_github(&self, url: &str, ask: Ask) -> Result<Reply, HttpError> {
+        let saved = if self.recording.is_some() { None } else { self.load_saved(url) };
         let now = Local::now().timestamp();
         if let Some(s) = saved.as_ref().filter(|s| s.fetched_at > 0 && now - s.fetched_at < ask.max_age && now >= s.fetched_at) {
             log::line(format!("github: {url} answered from the reply saved {} min ago", (now - s.fetched_at) / 60));
@@ -279,7 +473,7 @@ impl Client {
                 return stale_or(HttpError::RateLimited { until: Some(until) });
             }
         }
-        let budgeted = url.starts_with("https://api.github.com/");
+        let budgeted = url.starts_with("https://api.github.com/") && self.recording.is_none();
         if budgeted && let Err(at) = self.budget.take(ask.priority, now) {
             let until = Local.timestamp_opt(at, 0).single();
             log::line(format!(
@@ -296,6 +490,11 @@ impl Client {
             .set("X-GitHub-Api-Version", "2022-11-28");
         if let Some(etag) = saved.as_ref().and_then(|s| s.etag.as_deref()) {
             request = request.set("If-None-Match", etag);
+        }
+        if let Some(token) = self.recording.as_ref().and_then(|r| r.token.as_deref())
+            && url.starts_with("https://api.github.com/")
+        {
+            request = request.set("Authorization", &format!("Bearer {token}"));
         }
         log::line(format!("github: GET {url}"));
         let observe = |response: &ureq::Response| {
@@ -389,6 +588,10 @@ impl Client {
     }
 }
 
+fn local_time(secs: i64) -> String {
+    Local.timestamp_opt(secs, 0).single().map_or_else(|| "an unknown time".into(), |t| t.format("%Y-%m-%d %H:%M").to_string())
+}
+
 /// Where GitHub's rate-limit hold is kept between runs.
 fn hold_path(cache_dir: &std::path::Path) -> PathBuf {
     cache_dir.join("github-hold")
@@ -415,6 +618,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_catalog_answers_github_addresses() {
+        let dir = temp("catalog");
+        let client = Client::new(dir.clone());
+        let now = Local::now().timestamp();
+        {
+            let mut state = client.catalog.lock().unwrap();
+            // Asked just now: no request goes out in the test.
+            state.tried_at = now;
+            let mut replies = std::collections::BTreeMap::new();
+            replies.insert("https://api.github.com/repos/o/r/releases/latest".to_string(), Some("{\"tag\":1}".to_string()));
+            replies.insert("https://api.github.com/repos/o/none/releases/latest".to_string(), None);
+            state.saved.catalog = Some(CatalogFile { version: 1, built_at: now - 60, replies });
+        }
+        let reply = client.get_api_as("https://api.github.com/repos/o/r/releases/latest", Ask::now()).unwrap();
+        assert_eq!(reply.body, "{\"tag\":1}");
+        assert!(!reply.stale);
+        assert!(matches!(client.get_api_as("https://api.github.com/repos/o/none/releases/latest", Ask::now()), Err(HttpError::NotFound)));
+        // An address the catalog doesn't have isn't asked of GitHub.
+        assert!(matches!(client.get_api_as("https://api.github.com/repos/o/other", Ask::now()), Err(HttpError::Body(_))));
+        // An old catalog is still used, marked as an old copy.
+        client.catalog.lock().unwrap().saved.catalog.as_mut().unwrap().built_at = now - CATALOG_OLD_AFTER - 60;
+        assert!(client.get_api_as("https://api.github.com/repos/o/r/releases/latest", Ask::now()).unwrap().stale);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn put(client: &Client, url: &str, body: &str, age: i64) {

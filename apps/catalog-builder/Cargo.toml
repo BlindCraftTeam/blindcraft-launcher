@@ -1,0 +1,12 @@
+[package]
+name = "catalog-builder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+blindcraft-core = { path = "../../crates/core" }
+blindcraft-native = { path = "../../crates/native" }
+serde_json.workspace = true
+chrono.workspace = true

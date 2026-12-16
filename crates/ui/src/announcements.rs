@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use blindcraft_native::http::Client;
 
-pub const URL: &str = "https://raw.githubusercontent.com/BlindCraftTeam/blindcraft-launcher/HEAD/announcements.json";
+pub const URL: &str = blindcraft_core::catalog::ANNOUNCEMENTS_URL;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Announcement {

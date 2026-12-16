@@ -19,6 +19,12 @@ pub const ORG_URL: &str = "https://github.com/BlindCraftTeam";
 /// The list of other projects shown in the launcher: `apps.md` in the launcher's repository, one
 /// GitHub address per line.
 pub const APPS_LIST_URL: &str = "https://raw.githubusercontent.com/BlindCraftTeam/blindcraft-launcher/HEAD/apps.md";
+/// The BlindCraft Team's announcements (the bell), in the launcher repository.
+pub const ANNOUNCEMENTS_URL: &str = "https://raw.githubusercontent.com/BlindCraftTeam/blindcraft-launcher/HEAD/announcements.json";
+/// Everything the launcher shows from GitHub, in one file a GitHub Actions workflow builds
+/// (`.github/workflows/catalog.yml`): every launcher reads this one file instead of asking
+/// GitHub's API itself.
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/BlindCraftTeam/blindcraft-launcher/catalog/catalog.json";
 
 /// One BlindCraft app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +58,11 @@ impl App {
     /// The `releases/latest` API address.
     pub fn latest_release_api(&self) -> String {
         format!("https://api.github.com/repos/{}/releases/latest", self.repo)
+    }
+
+    /// Where the app's README is read from.
+    pub fn readme_url(&self) -> String {
+        format!("https://raw.githubusercontent.com/{}/HEAD/README.md", self.repo)
     }
 
     /// Does this Flatpak application id belong to this app? Known ids match exactly; any other id

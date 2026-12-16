@@ -97,7 +97,8 @@ pub fn fetch_catalog(client: &Client, check: &Check) -> Catalog {
             }
         }
     }
-    out.checked_at = Some(chrono::Local::now());
+    // With the catalog, what's shown is as of when the catalog was built.
+    out.checked_at = Some(client.catalog_built_at().unwrap_or_else(chrono::Local::now));
     log::line(format!("check: done, {} apps", out.apps.len()));
     out
 }

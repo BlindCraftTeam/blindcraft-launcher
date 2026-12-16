@@ -451,10 +451,11 @@ pub fn store_list(client: &crate::http::Client, version: Option<&str>, fresh: bo
     Err(last_error)
 }
 
-/// `nvda.md`, the add-ons sorted into categories: from the launcher's repository, else the copy
-/// built into the launcher. Kept for [`LIST_MAX_AGE`].
+/// `nvda.md`, the add-ons sorted into categories: from the launcher's catalog (or its repository
+/// when there's no catalog yet), else the saved copy, else the copy built into the launcher. Read
+/// each time, so an add-on just added to it shows once the catalog has it.
 pub fn category_text(client: &crate::http::Client) -> String {
-    match saved_or_fetched(client, blindcraft_core::nvda_list::NVDA_LIST_URL, "nvda.md", 4 * 1024 * 1024, false) {
+    match saved_or_fetched(client, blindcraft_core::nvda_list::NVDA_LIST_URL, "nvda.md", 4 * 1024 * 1024, true) {
         Ok(fetched) => String::from_utf8_lossy(&fetched.value).into_owned(),
         Err(e) => {
             log::line(format!("nvda: nvda.md not read, using the built-in copy: {e}"));

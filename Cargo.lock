@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-launcher"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "blindcraft-core",
  "blindcraft-native",
@@ -542,11 +542,11 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-launcher-web"
-version = "0.1.6"
+version = "0.1.7"
 
 [[package]]
 name = "blindcraft-native"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "blindcraft-core",
  "chrono",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "blindcraft-ui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "blindcraft-core",
  "blindcraft-native",
@@ -756,6 +756,16 @@ dependencies = [
  "rustix-linux-procfs",
  "windows-sys 0.61.2",
  "winx",
+]
+
+[[package]]
+name = "catalog-builder"
+version = "0.1.7"
+dependencies = [
+ "blindcraft-core",
+ "blindcraft-native",
+ "chrono",
+ "serde_json",
 ]
 
 [[package]]
@@ -5006,6 +5016,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "log",
  "once_cell",
  "rustls",
