@@ -732,7 +732,8 @@ impl LauncherApp {
                 return;
             }
             if self.nvda.loaded.is_none() {
-                ui.label(RichText::new("Reading the list of add-ons…").color(t.muted));
+                let r = ui.label(RichText::new("Reading the list of add-ons…").color(t.muted));
+                crate::a11y::reachable(ui, &r, "Reading the list of add-ons…");
                 return;
             }
             crate::a11y::page_heading(ui, "NVDA add-ons");
@@ -747,12 +748,14 @@ impl LauncherApp {
                 && let Some(c) = self.nvda.loaded.as_ref().and_then(|l| l.categories.iter().find(|c| c.name == self.nvda.category))
             {
                 ui.add_space(8.0);
-                ui.label(RichText::new(c.description.clone()).color(t.muted));
+                let r = ui.label(RichText::new(&c.description).color(t.muted));
+                crate::a11y::reachable(ui, &r, &c.description);
             }
             ui.add_space(18.0);
             let extra = if self.nvda.section == Section::Installed { self.nvda.not_listed() } else { Vec::new() };
             if shown.is_empty() && extra.is_empty() {
-                ui.label(RichText::new("No add-ons found").color(t.muted));
+                let r = ui.label(RichText::new("No add-ons found").color(t.muted));
+                crate::a11y::reachable(ui, &r, "No add-ons found");
                 if self.nvda.filtered() && widgets::button(ui, "Clear filters", Kind::Secondary, 0.0).clicked() {
                     self.nvda.clear_filters();
                 }
@@ -886,7 +889,8 @@ impl LauncherApp {
         let total = self.nvda.loaded.as_ref().map_or(0, |l| l.rows.len());
         let categories: Vec<String> = self.nvda.loaded.as_ref().map(|l| l.categories.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
         let count = if shown == total { format!("{total} add-ons") } else { format!("{shown} of {total} add-ons") };
-        ui.label(RichText::new(count).small().color(t.muted));
+        let r = ui.label(RichText::new(&count).small().color(t.muted));
+        crate::a11y::reachable(ui, &r, &count);
         ui.scope(|ui| {
             widgets::dropdown_style(ui);
             let shown_text = if self.nvda.category.is_empty() { "All categories".to_string() } else { self.nvda.category.clone() };
@@ -1099,6 +1103,8 @@ impl LauncherApp {
                         let rect = egui::Rect::from_x_y_ranges(range.clone(), (area.top() + 6.0)..=(area.bottom() - 6.0));
                         let layout = if *label == "Add-on" { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Center) };
                         let mut builder = UiBuilder::new().id_salt(("nvda-cell", column)).max_rect(rect).layout(layout).accessibility_role(Role::Cell);
+                        // Each text cell is also a Tab stop read the same (1.3.1, 2.1.1).
+                        let read = words.clone();
                         if !words.is_empty() {
                             builder = builder.accessibility_label(words);
                         }
@@ -1109,7 +1115,6 @@ impl LauncherApp {
                                 let open = ui.interact(cell_rect, ui.scope_id().with(("nvda-open", row.key())), egui::Sense::click());
                                 let name = format!("{} details", row.name);
                                 open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-                                crate::a11y::describe(ui, &open, &about_text(row, here.as_ref()));
                                 self.take_focus(&details_target(&row.key()), &open);
                                 if open.gained_focus() {
                                     open.scroll_to_me(None);
@@ -1126,20 +1131,29 @@ impl LauncherApp {
                                 let r = ui.add(egui::Label::new(RichText::new(&row.name).size(14.0).family(theme::semibold()).color(t.ink)).truncate());
                                 crate::a11y::said_already(ui, &r);
                                 if !row.category.is_empty() {
+                                    // The category under the name is a Tab stop of its own.
                                     let r = ui.add(egui::Label::new(RichText::new(&row.category).size(11.5).color(t.muted)).truncate());
-                                    crate::a11y::said_already(ui, &r);
+                                    crate::a11y::reachable(ui, &r, &format!("Category: {}", row.category));
+                                }
+                                // In a narrow window the Description column isn't shown; its text is
+                                // still a Tab stop, after the name and category (1.3.1, 1.4.10).
+                                if !columns.iter().any(|(c, _)| *c == "Description") && !row.description.trim().is_empty() {
+                                    widgets::readable(ui, cell_rect, "about", row.description.trim());
                                 }
                             }
                             "Description" => {
+                                widgets::readable(ui, ui.max_rect(), *label, &read);
                                 let r = ui.add(egui::Label::new(RichText::new(&row.description).color(t.muted)).truncate());
                                 crate::a11y::said_already(ui, &r);
                                 r.on_hover_text(&row.description);
                             }
                             "Version" => {
+                                widgets::readable(ui, ui.max_rect(), *label, &read);
                                 let r = ui.label(RichText::new(&row.version).color(t.ink));
                                 crate::a11y::said_already(ui, &r);
                             }
                             "Status" => {
+                                widgets::readable(ui, ui.max_rect(), *label, &read);
                                 let r = ui.add(egui::Label::new(RichText::new(status_text(row, here.as_ref())).size(12.5).color(t.muted)).wrap());
                                 crate::a11y::said_already(ui, &r);
                             }
@@ -1185,7 +1199,6 @@ impl LauncherApp {
                     let open = card.interact(rect, card.scope_id().with("nvda-card-open"), egui::Sense::click());
                     let open_name = format!("{} details", row.name);
                     open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &open_name));
-                    crate::a11y::describe(&card, &open, &about_text(row, here.as_ref()));
                     self.take_focus(&details_target(&row.key()), &open);
                     if open.gained_focus() {
                         open.scroll_to_me(None);
@@ -1215,13 +1228,20 @@ impl LauncherApp {
                         details.push(format!("By {}", row.publisher));
                     }
                     let details = details.join(" · ");
-                    card.add(egui::Label::new(RichText::new(&details).small().color(t.muted)).truncate()).on_hover_text(&details);
-                    card.add(egui::Label::new(RichText::new(status_text(row, here.as_ref())).small().color(t.muted)).truncate());
+                    // Each line of the card is its own Tab stop (1.3.1, 2.1.1).
+                    let r = card.add(egui::Label::new(RichText::new(&details).small().color(t.muted)).truncate());
+                    crate::a11y::reachable(&card, &r, &details.replace(" · ", ", "));
+                    r.on_hover_text(&details);
+                    let status = status_text(row, here.as_ref());
+                    let r = card.add(egui::Label::new(RichText::new(&status).small().color(t.muted)).truncate());
+                    crate::a11y::reachable(&card, &r, &status);
                     if !row.description.is_empty() {
                         crate::a11y::text_lines(&mut card, &row.description, 2);
                     }
                     if let Source::GitHub { problem: Some(problem), .. } = &row.source {
-                        card.add(egui::Label::new(RichText::new(problem).small().color(t.muted)).truncate()).on_hover_text(problem);
+                        let r = card.add(egui::Label::new(RichText::new(problem).small().color(t.muted)).truncate());
+                        crate::a11y::reachable(&card, &r, problem);
+                        r.on_hover_text(problem);
                     }
                     let actions = egui::Rect::from_min_max(egui::pos2(rect.left() + 18.0, rect.bottom() - 18.0 - theme::control_h(ui)), rect.right_bottom() - egui::vec2(18.0, 18.0));
                     let mut bar = card.new_child(UiBuilder::new().max_rect(actions).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -1237,8 +1257,6 @@ impl LauncherApp {
     fn addon_actions(&mut self, ui: &mut Ui, row: &Row, here: Option<&Installed>, place: Where) {
         let t = theme::Tokens::get(ui.ctx());
         ui.spacing_mut().item_spacing.x = 8.0;
-        // The item's details and description ride on its buttons, so Tab reaches them (1.3.1, 2.1.1).
-        let about = about_text(row, here);
         let key = row.key();
         let target = place.action(&key);
         let width = 84.0;
@@ -1263,7 +1281,7 @@ impl LauncherApp {
                 // NVDA isn't installed here: the add-on can be downloaded, to install elsewhere.
                 if installable {
                     let r = widgets::labelled_button(ui, "Download", &format!("Download {}", row.name), Kind::Primary, width);
-                    crate::a11y::describe(ui, &r, &format!("Saves the add-on file to your Downloads folder. {about}"));
+                    crate::a11y::describe(ui, &r, "Saves the add-on file to your Downloads folder.");
                     self.take_focus(&target, &r);
                     if r.clicked() {
                         clicked = Some(Work::Download);
@@ -1273,7 +1291,6 @@ impl LauncherApp {
             None => {
                 if installable {
                     let r = widgets::labelled_button(ui, "Install", &format!("Install {}", row.name), Kind::Primary, width);
-                    crate::a11y::describe(ui, &r, &about);
                     self.take_focus(&target, &r);
                     if r.clicked() {
                         clicked = Some(Work::Install);
@@ -1281,21 +1298,20 @@ impl LauncherApp {
                 }
             }
             Some(Status::RemoveAtRestart) => {
-                ui.label(RichText::new("Removed when NVDA restarts.").small().color(t.muted));
+                let r = ui.label(RichText::new("Removed when NVDA restarts.").small().color(t.muted));
+                crate::a11y::reachable(ui, &r, "Removed when NVDA restarts.");
             }
             Some(_) => {
                 let update = self.nvda.has_update(row);
                 if update {
                     let label = format!("Update {} to {}", row.name, row.version);
                     let r = widgets::labelled_button(ui, "Update", &label, Kind::TableUpdate, width);
-                    crate::a11y::describe(ui, &r, &about);
                     self.take_focus(&target, &r);
                     if r.clicked() {
                         clicked = Some(Work::Update);
                     }
                 }
                 let r = widgets::labelled_button(ui, "Remove", &format!("Remove {}", row.name), Kind::Secondary, width);
-                crate::a11y::describe(ui, &r, &about);
                 if !update {
                     self.take_focus(&target, &r);
                 }
@@ -1494,13 +1510,8 @@ impl LauncherApp {
                             });
                         });
                         let heading = ui.add(egui::Label::new(RichText::new(&row.name).size(theme::PAGE_TITLE).family(theme::semibold()).color(t.ink_strong)).wrap());
-                        let name = row.name.clone();
-                        ui.ctx().accesskit_node_builder(heading.id, |node| {
-                            node.set_role(Role::Heading);
-                            node.set_level(2);
-                            node.clear_value();
-                            node.set_label(name);
-                        });
+                        // The name is a Tab stop read as a heading.
+                        crate::a11y::reachable_heading(ui, &heading, &row.name, 2);
                         let mut line = Vec::new();
                         if !row.version.is_empty() {
                             line.push(format!("Version {}", row.version));
@@ -1513,34 +1524,36 @@ impl LauncherApp {
                         if !row.publisher.is_empty() {
                             line.push(format!("By {}", row.publisher));
                         }
+                        // The text is in read-only text boxes that Tab reaches and the arrow keys
+                        // read line by line: in a program a screen reader reads only what has focus.
                         if !line.is_empty() {
-                            crate::a11y::text(ui, RichText::new(line.join(" · ")).color(t.muted));
+                            let mut doc = crate::markdown::Doc::new(ui);
+                            doc.note(&line.join(" · "));
+                            doc.show(ui, ("nvda-line", &row.key()), &format!("{} version", row.name));
                         }
                         ui.add_space(4.0);
                         ui.horizontal(|ui| self.addon_actions(ui, &row, here.as_ref(), Where::Panel));
-                        crate::a11y::text(ui, RichText::new(status_text(&row, here.as_ref())).color(t.ink));
-                        ui.add_space(8.0);
+                        let mut doc = crate::markdown::Doc::new(ui);
+                        doc.para(&status_text(&row, here.as_ref()));
                         // The whole description, not the shortened one in the list.
                         let description = entry.as_ref().and_then(|e| e.get("description")).and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty()).map(str::to_string).unwrap_or_else(|| row.description.clone());
                         if !description.is_empty() {
-                            crate::a11y::heading(ui, "Description", 3);
+                            doc.heading("Description");
                             for paragraph in description.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
-                                crate::a11y::text(ui, RichText::new(paragraph.split_whitespace().collect::<Vec<_>>().join(" ")).color(t.ink));
+                                doc.para(paragraph);
                             }
                         }
-                        ui.add_space(8.0);
-                        crate::a11y::heading(ui, "About this add-on", 3);
-                        for fact in facts(&row, entry.as_ref(), here.as_ref()) {
-                            crate::a11y::text(ui, RichText::new(fact).color(t.ink));
-                        }
+                        doc.heading("About this add-on");
+                        doc.lines(&facts(&row, entry.as_ref(), here.as_ref()));
                         let changes = entry.as_ref().and_then(|e| e.get("changelog")).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
                         if !changes.is_empty() {
-                            ui.add_space(8.0);
-                            crate::a11y::heading(ui, &format!("What's new in {}", row.version), 3);
+                            doc.heading(&format!("What's new in {}", row.version));
                             let (blocks, _) = crate::markdown::parse(&changes, "");
-                            if let Some(url) = crate::markdown::show(ui, &blocks, 4, false) {
-                                self.open_target(&url);
-                            }
+                            doc.blocks(&blocks, false);
+                        }
+                        ui.add_space(8.0);
+                        if let Some(url) = doc.show(ui, ("nvda-about", &row.key()), &format!("About {}", row.name)) {
+                            self.open_target(&url);
                         }
                     });
                 });
@@ -1689,29 +1702,6 @@ fn status_text(row: &Row, here: Option<&Installed>) -> String {
         (None, Source::GitHub { problem: Some(problem), .. }) => problem.clone(),
         (None, _) => "Not installed".to_string(),
     }
-}
-
-/// An add-on's details and description in one line, for its buttons' description.
-fn about_text(row: &Row, here: Option<&Installed>) -> String {
-    let mut parts = Vec::new();
-    if !row.category.is_empty() {
-        parts.push(row.category.clone());
-    }
-    if !row.version.is_empty() {
-        parts.push(format!("Version {}", row.version));
-    }
-    if !row.publisher.is_empty() {
-        parts.push(format!("By {}", row.publisher));
-    }
-    if let Some(here) = here {
-        parts.push(installed_text(here));
-    }
-    let mut text = parts.join(", ");
-    if !row.description.is_empty() {
-        text.push_str(". ");
-        text.push_str(&row.description);
-    }
-    text
 }
 
 /// "Installed 1.2", with where it stands.

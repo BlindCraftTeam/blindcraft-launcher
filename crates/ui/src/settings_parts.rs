@@ -14,7 +14,8 @@ use crate::widgets::{self, Kind};
 /// A line of help under a row's name: small, in the muted ink (4.5:1).
 pub(crate) fn note(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).wrap());
+    let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).wrap());
+    crate::a11y::reachable(ui, &r, text);
 }
 
 /// A heading between two cards ("Release channel", "Storage locations"), read as a heading.
@@ -136,8 +137,8 @@ pub(crate) fn picker(ui: &mut Ui, salt: &str, shown: &str, width: f32, label: eg
             egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
         })
         .inner;
-    // The row's help is read with the drop-down (3.3.2).
-    crate::a11y::describe(ui, &r, help);
+    // The row's help is shown under its name, a Tab stop of its own.
+    let _ = help;
     r
 }
 
@@ -156,19 +157,22 @@ pub(crate) fn context_card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui))
 /// One line of a card: what it is at the left, its value at the right.
 pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
+    let row = ui.horizontal(|ui| {
         ui.label(RichText::new(key).size(12.0).color(t.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(value).size(12.0).color(t.ink)).wrap());
         });
     });
+    // One Tab stop read as "Key: value" (1.3.1, 2.1.1).
+    widgets::readable(ui, row.response.rect, key, &format!("{key}: {value}"));
 }
 
 /// A folder in a card: its name, then the path in the monospace face, wrapped.
 pub(crate) fn folder(ui: &mut Ui, name: &str, path: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(name).size(13.0).color(t.ink));
-    ui.add(egui::Label::new(RichText::new(path).monospace().size(11.0).color(t.muted)).wrap());
+    let a = ui.label(RichText::new(name).size(13.0).color(t.ink));
+    let b = ui.add(egui::Label::new(RichText::new(path).monospace().size(11.0).color(t.muted)).wrap());
+    widgets::readable(ui, a.rect.union(b.rect), name, &format!("{name}: {path}"));
 }
 
 /// A row of "Storage locations": its name, its folder on a plate in the monospace face, and its
@@ -180,8 +184,9 @@ pub(crate) fn location_row(ui: &mut Ui, name: &str, path: &str, last: bool, butt
     ui.add_space(8.0);
     let text = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
-        ui.strong(name);
-        plate.show(ui, |ui| ui.add(egui::Label::new(RichText::new(path).monospace().size(12.0).color(t.ink)).wrap()));
+        let a = ui.strong(name);
+        let b = plate.show(ui, |ui| ui.add(egui::Label::new(RichText::new(path).monospace().size(12.0).color(t.ink)).wrap())).response;
+        widgets::readable(ui, a.rect.union(b.rect), name, &format!("{name}: {path}"));
     };
     if narrow {
         ui.vertical(|ui| text(ui));
@@ -233,5 +238,6 @@ pub(crate) fn disk_bar(ui: &mut Ui, used: f32, caption: &str) {
 /// Text in the body size and the strong ink, for a total or a status at the top of a card.
 pub(crate) fn strong_line(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).size(15.0).family(theme::semibold()).color(t.ink_strong));
+    let r = ui.label(RichText::new(text).size(15.0).family(theme::semibold()).color(t.ink_strong));
+    crate::a11y::reachable(ui, &r, text);
 }

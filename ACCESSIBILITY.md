@@ -23,16 +23,18 @@ BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG)
 - Real headings with levels: the launcher's name, each section and each app or font. A screen reader can jump between them.
 - The window is divided into named areas: the header, the page, and the status area.
 - Apps, fonts and NVDA add-ons are real lists in card view and real tables in table view (the default). A table has a row of column headers, a cell for every column in every row, and its number of rows and columns, so the screen reader's table commands work, and every cell is named by what it shows. The App or Add-on column and the Version column sort when pressed, and the sorted column says which way.
-- In a table, an app's or add-on's name is a button that opens its details; in card view the whole card is. Its description, publisher and version are read with it as its description, so they are heard with Tab alone.
+- All text can be reached with Tab. In a program, unlike a web page, a screen reader reads only what has focus, so every piece of text the launcher shows is a Tab stop of its own: a table's description, publisher, version and status cells, a card's lines, Settings' help lines, folders and facts, and messages such as "No fonts found". The whole text is read even when it is cut short on screen, and the text of a column that a narrow window leaves out is still a Tab stop after the name. Buttons keep short names and don't carry the item's text.
+- In a table, an app's or add-on's name is a button that opens its details; in card view the whole card is.
+- Longer text (an app's or add-on's description, README and release notes) is in a read-only text box: Tab reaches it, and the arrow keys read it line by line, as in NVDA's own Add-on Store. Its links follow it, one to a line.
 - An app's or add-on's details open in a panel that the screen reader treats as a modal dialog: the page behind it can't be reached until it closes, Esc closes it, and focus goes back to where you were. Previous and Next move through the list without closing it.
 - Pages and settings sections are tabs, and short choices are radio button groups. The View button is a menu button listing every view, each read as checked or not.
 - Buttons say what they act on: "Install TagCraft", "More actions for ScanCraft", "Remove Abel".
-- Toggle buttons, such as Pin and Favourite, report whether they are on or off. Settings' on/off choices are switches that report their state, and their line of help is read as their description. Progress bars, including the disk bar in Settings › Storage, report their percentage.
+- Toggle buttons, such as Pin and Favourite, report whether they are on or off. Settings' on/off choices are switches that report their state, and their line of help is the next Tab stop. Progress bars, including the disk bar in Settings › Storage, report their percentage.
 - In Settings › Appearance, the logo styles are a radio group named "Logo", and each style is read by its name ("Wordmark, accent B"). The live preview's sample buttons say in their names that they are samples and what they do.
 - Custom app icons: each app's "Set icon", "Change" and "Reset" buttons name the app ("Set icon for TagCraft"). The picture is chosen in the system's own file dialog. After Reset, focus moves to the same row's "Set icon" button.
 - Settings has a visible "Settings" heading. Its sections (General, Updates, Appearance, Storage, Fonts, Advanced) are a list of tabs at the left, and the card beside each section is a named area of its own. Done goes back to the page you came from.
 - Settings › Advanced › Reset asks before it acts: "Reset…" is replaced by "Cancel" and "Reset", focus moves to Cancel, and the question is announced.
-- Moving an app (Settings › Storage › Move) uses the system's own folder dialog. An app that can't be moved has its Move button turned off, and the reason is its description.
+- Moving an app (Settings › Storage › Move) uses the system's own folder dialog. An app that can't be moved has its Move button turned off, and the reason is shown under it as a Tab stop.
 - Installing or removing a system package (`.deb`, `.rpm` or Arch package) uses your system's own password prompt, which your screen reader reads as it reads any other. The Uninstall dialog says beforehand that a password will be asked for, and the result is announced in the status line.
 - Every result (an install finishing, an update found, a search's number of matches, an error) is announced through the status line without moving focus. A repeated message is still announced.
 - Pictures from an app's page keep their descriptions. Icons that only decorate are hidden from the screen reader.
@@ -76,4 +78,4 @@ We want to hear from you about BlindCraft Launcher's accessibility: anything tha
 
 Please open an issue at https://github.com/BlindCraftTeam/blindcraft-launcher/issues. If you use a screen reader, please tell us which one, its version, and your operating system.
 
-This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 15, 2026, for version 0.1.4.
+This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 15, 2026, for version 0.1.5.

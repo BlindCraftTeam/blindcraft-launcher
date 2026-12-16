@@ -570,15 +570,18 @@ impl LauncherApp {
             }
             if !self.fonts.downloads_allowed() {
                 ui.add_space(8.0);
-                ui.label(RichText::new("Font downloads are turned off. Turn them on in Settings, Fonts.").color(theme::Tokens::get(ui.ctx()).muted));
+                let r = ui.label(RichText::new("Font downloads are turned off. Turn them on in Settings, Fonts.").color(theme::Tokens::get(ui.ctx()).muted));
+                a11y::reachable(ui, &r, "Font downloads are turned off. Turn them on in Settings, Fonts.");
             }
             ui.add_space(18.0);
             if !self.fonts.ready() {
-                ui.label(RichText::new("Reading the list of fonts…").color(theme::Tokens::get(ui.ctx()).muted));
+                let r = ui.label(RichText::new("Reading the list of fonts…").color(theme::Tokens::get(ui.ctx()).muted));
+                a11y::reachable(ui, &r, "Reading the list of fonts…");
                 return;
             }
             if shown.is_empty() {
-                ui.label(RichText::new("No fonts found").color(theme::Tokens::get(ui.ctx()).muted));
+                let r = ui.label(RichText::new("No fonts found").color(theme::Tokens::get(ui.ctx()).muted));
+                a11y::reachable(ui, &r, "No fonts found");
                 if self.fonts.filtered() && widgets::button(ui, "Clear filters", Kind::Secondary, 0.0).clicked() {
                     self.fonts.clear_filters();
                 }
@@ -678,7 +681,8 @@ impl LauncherApp {
             if ready {
                 let total = self.fonts.rows.len();
                 let count = if shown == total { format!("{total} fonts") } else { format!("{shown} of {total} fonts") };
-                ui.label(RichText::new(count).small().color(t.muted));
+                let r = ui.label(RichText::new(&count).small().color(t.muted));
+                a11y::reachable(ui, &r, &count);
             }
             ui.scope(|ui| {
                 widgets::dropdown_style(ui);
@@ -763,9 +767,9 @@ impl LauncherApp {
                     ui.add_space(10.0);
                     ui.separator();
                     let r = ui.checkbox(&mut self.fonts.variable_only, "Variable fonts only");
-                    crate::a11y::describe(ui, &r, "Continuous weight and optical axes");
                     widgets::paint_focus(ui, &r, &t);
-                    ui.label(RichText::new("Continuous weight and optical axes").size(11.0).color(t.muted));
+                    let r = ui.label(RichText::new("Continuous weight and optical axes").size(11.0).color(t.muted));
+                    a11y::reachable(ui, &r, "Continuous weight and optical axes");
                     ui.separator();
                     caption(ui, "Sort by");
                     let orders = [
@@ -779,7 +783,9 @@ impl LauncherApp {
                 egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 9)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let n = self.fonts.shown(&favourites).len();
-                        ui.label(RichText::new(if n == 1 { "1 matching font".to_string() } else { format!("{n} matching fonts") }).size(11.0).color(t.muted));
+                        let words = if n == 1 { "1 matching font".to_string() } else { format!("{n} matching fonts") };
+                        let r = ui.label(RichText::new(&words).size(11.0).color(t.muted));
+                        a11y::reachable(ui, &r, &words);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if widgets::sized_button(ui, "Done", "Done", Kind::Consent, egui::vec2(67.0, 28.0)).clicked() {
                                 ui.close();
@@ -894,8 +900,9 @@ impl LauncherApp {
                     card.painter().hline((rect.left() + 20.0)..=(rect.right() - 20.0), rule + 1.0, t.hairline());
                     let meta = egui::Rect::from_min_max(egui::pos2(rect.left() + 18.0, rule + 12.0), rect.right_bottom() - egui::vec2(116.0, 10.0));
                     card.scope_builder(UiBuilder::new().max_rect(meta), |ui| {
-                        // The name is the card's first Tab stop, read with the font's details.
-                        self.font_title(ui, meta, &row);
+                        // The name is the card's first Tab stop; the details line under it is the next.
+                        let name_rect = egui::Rect::from_min_size(meta.min, egui::vec2(meta.width(), 18.0));
+                        self.font_title(ui, name_rect, &row, &row.family);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let name = ui.add(egui::Label::new(RichText::new(&row.family).strong()).truncate());
                         let family_name = row.family.clone();
@@ -905,7 +912,9 @@ impl LauncherApp {
                             node.set_label(family_name);
                         });
                         let info = font_details(&row);
-                        ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(&info);
+                        let r = ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate());
+                        a11y::reachable(ui, &r, &info.replace(" · ", ", "));
+                        r.on_hover_text(&info);
                     });
                     // The star after the name, so the screen reader hears which font it is first (1.3.2).
                     let star = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
@@ -999,10 +1008,16 @@ impl LauncherApp {
                     }
                     // Each cell's name is what it shows: a screen reader moving through the table speaks it.
                     let font_words = if kind.is_empty() { row.family.clone() } else { format!("{}, {}", row.family, kind.join(", ")) };
-                    let cell = r.scope_builder(UiBuilder::new().max_rect(centred(name.clone(), 40.0)).accessibility_role(Role::Cell).accessibility_label(font_words), |ui| {
-                        // The name is the row's first Tab stop, read with the font's details.
+                    let cell = r.scope_builder(UiBuilder::new().max_rect(centred(name.clone(), 40.0)).accessibility_role(Role::Cell).accessibility_label(font_words.clone()), |ui| {
+                        // Each text cell is a Tab stop read as the cell says (1.3.1, 2.1.1).
                         let title = ui.max_rect();
-                        self.font_title(ui, title, &row);
+                        self.font_title(ui, title, &row, &font_words);
+                        // In a narrow window the Styles & source column isn't shown; its text is
+                        // still a Tab stop, after the name (1.3.1, 1.4.10).
+                        if !styles_on {
+                            let count = if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) };
+                            widgets::readable(ui, title, "styles", &format!("{count}, {}", row.source));
+                        }
                         ui.spacing_mut().item_spacing.y = 2.0;
                         // The cell's name says it; the labels aren't read again.
                         let r = ui.add(egui::Label::new(RichText::new(&row.family).size(14.0).family(theme::semibold()).color(t.ink)).truncate());
@@ -1018,7 +1033,8 @@ impl LauncherApp {
                     let family = self.fonts.typeface(&ctx, &row);
                     let prect = egui::Rect::from_x_y_ranges(preview.clone(), area.y_range());
                     let shown_in = if row.installed { format!("{sample}, shown in {}", row.family) } else { format!("{sample}, a preview of {}", row.family) };
-                    let cell = r.scope_builder(UiBuilder::new().max_rect(prect).accessibility_role(Role::Cell).accessibility_label(shown_in), |ui| {
+                    let cell = r.scope_builder(UiBuilder::new().max_rect(prect).accessibility_role(Role::Cell).accessibility_label(shown_in.clone()), |ui| {
+                        widgets::readable(ui, prect, "preview", &shown_in);
                         let mut job = egui::text::LayoutJob::simple_singleline(sample.clone(), egui::FontId::new(size, family), t.ink);
                         job.wrap = egui::text::TextWrapping::truncate_at_width(prect.width());
                         let galley = ui.painter().layout_job(job);
@@ -1028,7 +1044,9 @@ impl LauncherApp {
                     column += 1;
                     if styles_on {
                         let count = if row.styles == 1 { "1 style".to_string() } else { format!("{} styles", row.styles) };
-                        let cell = r.scope_builder(UiBuilder::new().max_rect(centred(styles.clone(), 34.0)).accessibility_role(Role::Cell).accessibility_label(format!("{count}, {}", row.source)), |ui| {
+                        let styles_words = format!("{count}, {}", row.source);
+                        let cell = r.scope_builder(UiBuilder::new().max_rect(centred(styles.clone(), 34.0)).accessibility_role(Role::Cell).accessibility_label(styles_words.clone()), |ui| {
+                            widgets::readable(ui, ui.max_rect(), "styles", &styles_words);
                             ui.spacing_mut().item_spacing.y = 4.0;
                             let r = ui.add(egui::Label::new(RichText::new(&count).size(12.5).color(t.muted)).truncate());
                             a11y::said_already(ui, &r);
@@ -1063,17 +1081,11 @@ impl LauncherApp {
         }));
     }
 
-    /// The font's name as a Tab stop over `rect`, read with what the font is (category, styles,
-    /// source, designer, licence, size), as each app's name is on Apps, so Tab alone reaches
-    /// them (1.3.1, 2.1.1). Fonts have no details panel, so it is text, not a button.
-    fn font_title(&mut self, ui: &mut Ui, rect: egui::Rect, row: &Row) {
-        let t = theme::Tokens::get(ui.ctx());
-        let resp = ui.interact(rect, ui.scope_id().with(("font-title", &row.family)), egui::Sense::FOCUSABLE);
-        let name = row.family.clone();
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &name));
-        a11y::describe(ui, &resp, &font_details(row).replace(" · ", ", "));
+    /// The font's name as a Tab stop over `rect`, read as `words`, so Tab alone reaches it (1.3.1,
+    /// 2.1.1). Fonts have no details panel, so it is text, not a button.
+    fn font_title(&mut self, ui: &mut Ui, rect: egui::Rect, row: &Row, words: &str) {
+        let resp = widgets::readable(ui, rect, ("font-title", &row.family), words);
         self.take_focus(&FocusTarget::Named(format!("fonttitle:{}", row.family)), &resp);
-        widgets::paint_focus(ui, &resp, &t);
     }
 
     /// The star: Favorite on and off, read as a toggle named for the font.
@@ -1125,8 +1137,7 @@ impl LauncherApp {
             let r = ui
                 .add_enabled_ui(!other_job, |ui| widgets::labelled_button(ui, "Remove", &format!("Remove {}", row.family), Kind::Secondary, size.x))
                 .inner;
-            // The font's details, and what Remove does, are read with the button (1.3.1, 1.4.13).
-            a11y::describe(ui, &r, &format!("{}. Removes the font from the font store and your font folder.", font_details(row)));
+            a11y::describe(ui, &r, "Removes the font from the font store and your font folder.");
             let r = r
                 .on_hover_text("Removes the font from the font store and your font folder.");
             self.take_focus(&target, &r);
@@ -1138,15 +1149,16 @@ impl LauncherApp {
             return;
         }
         if row.installed || row.source_id.is_empty() {
-            ui.label(RichText::new("Installed").small().color(t.muted));
+            let r = ui.label(RichText::new("Installed").small().color(t.muted));
+            a11y::reachable(ui, &r, &format!("{} is installed", row.family));
             return;
         }
         let downloads = self.fonts.downloads_allowed();
         let enabled = downloads && !other_job && self.fonts.index.is_some();
         let r = ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, "Install", &format!("Install {}", row.family), Kind::Primary, size)).inner;
-        // The font's details are read with the button, which Tab reaches (1.3.1).
-        let why = if downloads { String::new() } else { " Font downloads are turned off in Settings, Fonts.".to_string() };
-        a11y::describe(ui, &r, &format!("{}.{why}", font_details(row)));
+        if !downloads {
+            a11y::describe(ui, &r, "Font downloads are turned off in Settings, Fonts.");
+        }
         self.take_focus(&target, &r);
         if r.clicked() {
             self.fonts.start(row, Work::Install, ui.ctx());

@@ -16,14 +16,30 @@ pub fn heading(ui: &mut Ui, text: &str, level: usize) -> Response {
     };
     let ink = theme::Tokens::get(ui.ctx()).ink_strong;
     let response = ui.add(egui::Label::new(RichText::new(text).size(size).family(family).color(ink)).wrap());
-    let label = text.to_string();
-    ui.ctx().accesskit_node_builder(response.id, |node| {
+    reachable_heading(ui, &response, text, level);
+    response
+}
+
+/// Shown text made a Tab stop (see `reachable`) that a screen reader reports as a heading.
+pub fn reachable_heading(ui: &Ui, response: &Response, words: &str, level: usize) -> Response {
+    let stop = reachable(ui, response, words);
+    let words = words.to_string();
+    ui.ctx().accesskit_node_builder(stop.id, |node| {
         node.set_role(Role::Heading);
         node.set_level(level);
+        // A heading is named by its label; a label's words are its value.
         node.clear_value();
-        node.set_label(label);
+        node.set_label(words);
     });
-    response
+    stop
+}
+
+/// Makes shown text a Tab stop read as `words`. In a program, unlike a web page, a screen reader
+/// reads only what has focus, so text that can't get focus can't be read at all (1.3.1, 2.1.1).
+/// The label itself is hidden from the screen reader, so the words are read once.
+pub fn reachable(ui: &Ui, response: &Response, words: &str) -> Response {
+    said_already(ui, response);
+    crate::widgets::readable(ui, response.rect, response.id, words)
 }
 
 /// A heading only a screen reader meets: a page's name at the top, so heading navigation starts
@@ -40,13 +56,19 @@ pub fn page_heading(ui: &mut Ui, text: &str) {
 
 /// A paragraph of text that wraps to the window width (1.4.10 Reflow).
 pub fn text(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
-    ui.add(egui::Label::new(text).wrap())
+    let text: egui::WidgetText = text.into();
+    let words = text.text().to_string();
+    let response = ui.add(egui::Label::new(text).wrap());
+    reachable(ui, &response, &words);
+    response
 }
 
 /// Text in the secondary colour.
 pub fn secondary(ui: &mut Ui, text: &str) -> Response {
     let colour = theme::palette(ui.ctx().theme()).text_secondary;
-    ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap())
+    let response = ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
+    reachable(ui, &response, text);
+    response
 }
 
 /// Error text, marked as an alert so it is read out when it appears.
@@ -58,8 +80,10 @@ pub fn error(ui: &mut Ui, text: &str) -> Response {
         node.set_role(Role::Alert);
         node.set_live(Live::Assertive);
         node.clear_value();
-        node.set_label(label);
+        node.set_label(label.clone());
     });
+    // The alert is announced when it appears; it can also be reached with Tab afterwards.
+    crate::widgets::readable(ui, response.rect, response.id, &label);
     response
 }
 
@@ -239,10 +263,7 @@ pub fn text_lines(ui: &mut Ui, text: &str, lines: usize) -> Response {
     );
     job.wrap.max_rows = lines;
     let response = ui.add(egui::Label::new(job));
-    let full = text.to_string();
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_value(full);
-    });
+    reachable(ui, &response, text);
     response
 }
 
@@ -263,8 +284,8 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, label: &str, value: &mut T, opti
 
 /// A checkbox with a line of explanation under it.
 pub fn setting_toggle(ui: &mut Ui, label: &str, value: &mut bool, help: &str) -> bool {
+    // The help under it is its own Tab stop, not read with the checkbox.
     let r = ui.checkbox(value, label);
-    describe(ui, &r, help);
     focus_ring(ui, &r);
     if !help.is_empty() {
         secondary(ui, help);

@@ -127,7 +127,9 @@ impl LauncherApp {
                 None
             } else {
                 let (blocks, _) = markdown::parse(&release.notes, &format!("https://raw.githubusercontent.com/{}/HEAD/", entry.app.repo));
-                markdown::show(ui, &blocks, 3, true)
+                let mut doc = markdown::Doc::new(ui);
+                doc.blocks(&blocks, true);
+                doc.show(ui, "release-notes", "Release notes")
             }
         });
         if let Some(url) = opened {

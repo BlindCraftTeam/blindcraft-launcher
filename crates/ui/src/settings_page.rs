@@ -479,7 +479,8 @@ impl LauncherApp {
             let channel = if release.prerelease { "Beta" } else { "Stable" };
             let date = crate::app::date_text(&release.published_at);
             let line = if date.is_empty() { channel.to_string() } else { format!("Released {date} · {channel}") };
-            ui.label(RichText::new(line).size(12.0).color(t.muted));
+            let r = ui.label(RichText::new(&line).size(12.0).color(t.muted));
+            a11y::reachable(ui, &r, &line);
             if release.notes.trim().is_empty() {
                 ui.add_space(10.0);
                 note(ui, "No notes were published with this release.");
@@ -490,7 +491,9 @@ impl LauncherApp {
                 let area = egui::ScrollArea::vertical().id_salt("whats-new-notes").min_scrolled_height(300.0).max_height(300.0);
                 let opened = widgets::keyboard_scroll(ui, area, "What's new", |ui| {
                     ui.set_width(ui.available_width());
-                    crate::markdown::show(ui, &blocks, 4, true)
+                    let mut doc = crate::markdown::Doc::new(ui);
+                    doc.blocks(&blocks, true);
+                    doc.show(ui, "whats-new", &format!("What's new in {}", env!("CARGO_PKG_VERSION")))
                 });
                 if let Some(url) = opened {
                     link_to = Some(url);
@@ -672,14 +675,18 @@ impl LauncherApp {
                 ui.set_min_height(54.0);
                 if self.app_sizes.is_none() {
                     ui.add(egui::Spinner::new().size(16.0).color(t.muted));
-                    ui.label(RichText::new("Measuring…").color(t.muted));
+                    let r = ui.label(RichText::new("Measuring…").color(t.muted));
+                    a11y::reachable(ui, &r, "Measuring…");
                 } else if rows.is_empty() {
-                    ui.label(RichText::new("No apps installed yet.").color(t.muted));
+                    let r = ui.label(RichText::new("No apps installed yet.").color(t.muted));
+                    a11y::reachable(ui, &r, "No apps installed yet.");
                 } else {
                     let total: u64 = rows.iter().filter_map(|(_, s)| *s).sum();
                     strong_line(ui, &format!("{} in total", human_size(total)));
                     widgets::right_aligned(ui, "app-sizes-total", |ui| {
-                        ui.label(RichText::new(format!("{} installed", rows.len())).size(12.0).color(t.muted));
+                        let words = format!("{} installed", rows.len());
+                        let r = ui.label(RichText::new(&words).size(12.0).color(t.muted));
+                        a11y::reachable(ui, &r, &words);
                     });
                 }
             });
@@ -710,23 +717,24 @@ impl LauncherApp {
                         self.paint_icon(ui, entry, rect);
                         ui.add_space(8.0);
                     }
-                    ui.label(&name);
+                    // The name and size are one Tab stop, "TagCraft, 12 MB".
+                    let r = ui.label(&name);
+                    a11y::reachable(ui, &r, &format!("{name}, {text}"));
                     widgets::right_aligned(ui, &format!("app-size-{id}"), |ui| {
-                        ui.label(RichText::new(&text).size(12.0).color(t.muted));
+                        let r = ui.label(RichText::new(&text).size(12.0).color(t.muted));
+                        a11y::said_already(ui, &r);
                         ui.add_space(12.0);
                         let button = ui
                             .add_enabled_ui(reason.is_none() && !moving, |ui| widgets::labelled_button(ui, "Move", &format!("Move {name}"), Kind::Secondary, 76.0))
                             .inner;
-                        if let Some(reason) = reason {
-                            a11y::describe(ui, &button, reason);
-                        }
                         if button.clicked() {
                             move_app = Some((id.clone(), name.clone()));
                         }
                     });
                 });
                 if let Some(reason) = reason {
-                    ui.label(RichText::new(reason).size(12.0).color(t.muted));
+                    let r = ui.label(RichText::new(reason).size(12.0).color(t.muted));
+                    a11y::reachable(ui, &r, reason);
                     ui.add_space(6.0);
                 }
                 });
@@ -772,10 +780,11 @@ impl LauncherApp {
         let (mut open_apps, mut open_cache) = (false, false);
         context_card(ui, "Disk & folders", |ui| {
             if let Some((free, total)) = disk {
-                ui.horizontal(|ui| {
+                let row = ui.horizontal(|ui| {
                     ui.label(RichText::new("Disk with your apps").size(13.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.strong(format!("{} free", human_size(free))));
                 });
+                widgets::readable(ui, row.response.rect, "disk", &format!("Disk with your apps: {} free", human_size(free)));
                 let used = total.saturating_sub(free);
                 let caption = format!("{} used of {}", human_size(used), human_size(total));
                 disk_bar(ui, if total == 0 { 0.0 } else { used as f32 / total as f32 }, &format!("Disk with your apps: {caption}"));

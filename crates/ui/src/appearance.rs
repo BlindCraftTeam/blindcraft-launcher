@@ -194,8 +194,7 @@ impl LauncherApp {
                             .response
                     })
                     .inner;
-                let response = response.labelled_by(label);
-                a11y::describe(ui, &response, help);
+                let _ = response.labelled_by(label);
                 if chosen != now {
                     let ctx = ui.ctx().clone();
                     self.set_zoom(&ctx, chosen as f32 / 100.0);
@@ -377,7 +376,8 @@ impl LauncherApp {
                         let (state, ink) = if custom { ("Custom icon", t.accent_ink) } else { ("Default icon", t.muted) };
                         let shortcut = self.shortcut_icons.get(&id).filter(|_| custom && self.settings.update_app_shortcuts);
                         let state = shortcut.map_or_else(|| state.to_string(), |s| format!("{state} · {}", s.words()));
-                        ui.add(egui::Label::new(egui::RichText::new(state).size(12.0).color(ink)).wrap());
+                        let r = ui.add(egui::Label::new(egui::RichText::new(&state).size(12.0).color(ink)).wrap());
+                        a11y::reachable(ui, &r, &format!("{name}: {state}"));
                     });
                     // Change (or Set icon), then Reset: in the order they are seen (2.4.3).
                     widgets::right_aligned(ui, &format!("icon-buttons-{id}"), |ui| {

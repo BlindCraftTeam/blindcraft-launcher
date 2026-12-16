@@ -78,6 +78,18 @@ pub fn paint_focus(ui: &Ui, resp: &Response, t: &Tokens) {
 }
 
 /// [`paint_focus`] round `rect`.
+/// A short piece of text a keyboard can reach: a Tab stop over `rect`, read as `words` ("Version:
+/// 1.2"), for facts shown in boxes or rows. In a program, unlike a web page, a screen reader
+/// only reads what gets focus (1.3.1, 2.1.1).
+pub fn readable(ui: &Ui, rect: Rect, salt: impl std::hash::Hash + std::fmt::Debug, words: &str) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let resp = ui.interact(rect, ui.scope_id().with(("readable", salt)), Sense::FOCUSABLE);
+    let words = words.to_string();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &words));
+    paint_focus(ui, &resp, &t);
+    resp
+}
+
 pub fn paint_focus_ring(ui: &Ui, rect: Rect, t: &Tokens) {
     let parent = ui.layer_id();
     let ring = egui::LayerId::new(parent.order, parent.id.with("focus-ring"));
@@ -296,10 +308,8 @@ pub fn choice_cells<T: PartialEq + Copy>(ui: &mut Ui, label: &str, help: &str, v
     let inner = ui.scope_builder(egui::UiBuilder::new().accessibility_role(egui::accesskit::Role::RadioGroup).accessibility_label(label), |ui| {
         ui.horizontal(|ui| cells_as(ui, value, options, 0.0, egui::accesskit::Role::RadioButton)).inner
     });
-    if !help.is_empty() {
-        let help = help.to_string();
-        ui.ctx().accesskit_node_builder(inner.response.id, |node| node.set_description(help));
-    }
+    // The help is shown under the row's name as its own Tab stop, not read with the choice.
+    let _ = help;
     inner.inner
 }
 
@@ -799,16 +809,15 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, help: &str) -> Respon
     }
     let state = *on;
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), state, title));
-    if !help.is_empty() {
-        let help = help.to_string();
-        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_description(help));
-    }
     let top = rect.center().y - text_h / 2.0;
-    let p = ui.painter();
+    let p = ui.painter().clone();
     let title_h = title_g.size().y;
     p.galley(egui::pos2(rect.left(), top), title_g, t.ink_strong);
     if let Some(g) = help_g {
-        p.galley(egui::pos2(rect.left(), top + title_h + 3.0), g, t.muted);
+        // The help is its own Tab stop after the switch, not read with it (1.3.1, 2.1.1).
+        let at = egui::pos2(rect.left(), top + title_h + 3.0);
+        readable(ui, Rect::from_min_size(at, g.size()), ("switch-help", title), help);
+        p.galley(at, g, t.muted);
     }
     let track = Rect::from_min_size(egui::pos2(rect.right() - SWITCH_TRACK.x, rect.center().y - SWITCH_TRACK.y / 2.0), SWITCH_TRACK);
     let travel = ui.ctx().animate_bool_responsive(resp.id, state);

@@ -215,17 +215,13 @@ impl LauncherApp {
                     ui.set_width(text_w);
                     ui.spacing_mut().item_spacing.y = 5.0;
                     let r = widgets::wordmark(ui, &entry.app.name, ink, theme::PAGE_TITLE);
-                    let name = entry.app.name.clone();
-                    ui.ctx().accesskit_node_builder(r.id, |node| {
-                        node.set_role(Role::Heading);
-                        node.set_level(2);
-                        node.set_label(name);
-                    });
-                    if !entry.app.description.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&entry.app.description).size(15.0).color(t.ink)).wrap());
-                    }
-                    let line = self.version_line(entry);
-                    ui.label(RichText::new(line).size(12.5).color(t.muted));
+                    // The name is a Tab stop read as a heading, as on an add-on's details.
+                    crate::a11y::reachable_heading(ui, &r, &entry.app.name, 2);
+                    // The description and version line, in a text box Tab reaches.
+                    let mut about = markdown::Doc::new(ui);
+                    about.para_in(&entry.app.description, t.ink, 15.0);
+                    about.para_in(&self.version_line(entry), t.muted, 12.5);
+                    about.show(ui, ("hero", &id), &format!("About {}", entry.app.name));
                 });
                 if wide {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -336,16 +332,20 @@ impl LauncherApp {
                     .into_iter()
                     .skip_while(|b| matches!(b, markdown::Block::Heading(_, t) if t.eq_ignore_ascii_case(&entry.app.name)))
                     .collect();
-                if let Some(url) = markdown::show(ui, &blocks, 3, false) {
+                let mut doc = markdown::Doc::new(ui);
+                doc.blocks(&blocks, false);
+                if let Some(url) = doc.show(ui, ("readme", &entry.app.id), &format!("{} overview", entry.app.name)) {
                     self.open_target(&url);
                 }
             }
             Some(Readme::Failed(e)) => {
-                ui.add(egui::Label::new(RichText::new(&entry.app.description).size(14.5).color(t.ink)).wrap());
-                ui.label(RichText::new(format!("More about this app could not be loaded: {e}")).color(t.muted));
+                let mut doc = markdown::Doc::new(ui);
+                doc.para(&entry.app.description);
+                doc.note(&format!("More about this app could not be loaded: {e}"));
+                doc.show(ui, ("readme", &entry.app.id), &format!("{} overview", entry.app.name));
             }
             _ => {
-                ui.label(RichText::new("Loading the app's description from GitHub…").color(t.muted));
+                { let r = ui.label(RichText::new("Loading the app's description from GitHub…").color(t.muted)); crate::a11y::reachable(ui, &r, "Loading the app's description from GitHub…"); }
             }
         }
     }
@@ -356,7 +356,7 @@ impl LauncherApp {
         widgets::eyebrow(ui, "01", "Latest release");
         ui.add_space(4.0);
         let Some(r) = entry.release.clone() else {
-            ui.label(RichText::new("No release published yet").color(t.muted));
+            { let r = ui.label(RichText::new("No release published yet").color(t.muted)); crate::a11y::reachable(ui, &r, "No release published yet"); }
             return;
         };
         let size = self.choice(entry).map(|(a, _)| human_size(a.size));
@@ -397,6 +397,9 @@ impl LauncherApp {
                                 } else {
                                     ui.add(egui::Label::new(RichText::new(value).size(14.0).color(t.ink_strong)).wrap());
                                 }
+                                // The box is a Tab stop read as "Version: 1.2" (1.3.1, 2.1.1).
+                                let rect = ui.min_rect();
+                                widgets::readable(ui, rect, *label, &format!("{label}: {value}"));
                             })
                             .response
                             .rect
@@ -411,14 +414,16 @@ impl LauncherApp {
         }
         ui.add_space(4.0);
         widgets::eyebrow(ui, "02", "What's changed");
+        let mut doc = markdown::Doc::new(ui);
         if r.notes.trim().is_empty() {
-            ui.label(RichText::new("No notes were published with this release.").color(t.muted));
+            doc.note("No notes were published with this release.");
         } else {
             let base = format!("https://raw.githubusercontent.com/{}/HEAD/", entry.app.repo);
             let (blocks, _) = markdown::parse(&r.notes, &base);
-            if let Some(url) = markdown::show(ui, &blocks, 4, true) {
-                self.open_target(&url);
-            }
+            doc.blocks(&blocks, true);
+        }
+        if let Some(url) = doc.show(ui, ("changed", &entry.app.id), &format!("What's changed in {}", r.version_text())) {
+            self.open_target(&url);
         }
     }
 
@@ -427,16 +432,16 @@ impl LauncherApp {
         let pictures = match self.readmes.get(&entry.app.id) {
             Some(Readme::Loaded { pictures, .. }) => pictures.clone(),
             Some(Readme::Failed(e)) => {
-                ui.label(RichText::new(format!("Pictures could not be loaded: {e}")).color(t.muted));
+                { let words = format!("Pictures could not be loaded: {e}"); let r = ui.label(RichText::new(&words).color(t.muted)); crate::a11y::reachable(ui, &r, &words); }
                 return;
             }
             _ => {
-                ui.label(RichText::new("Loading pictures…").color(t.muted));
+                { let r = ui.label(RichText::new("Loading pictures…").color(t.muted)); crate::a11y::reachable(ui, &r, "Loading pictures…"); }
                 return;
             }
         };
         if pictures.is_empty() {
-            ui.label(RichText::new(format!("{} has no pictures in its README yet.", entry.app.name)).color(t.muted));
+            { let words = format!("{} has no pictures in its README yet.", entry.app.name); let r = ui.label(RichText::new(&words).color(t.muted)); crate::a11y::reachable(ui, &r, &words); }
             return;
         }
         let width = ui.available_width().min(720.0);
@@ -456,13 +461,15 @@ impl LauncherApp {
                     }
                 }
                 Some(PictureState::Failed) => {
-                    ui.label(RichText::new("This picture could not be loaded.").color(t.muted));
+                    { let r = ui.label(RichText::new("This picture could not be loaded.").color(t.muted)); crate::a11y::reachable(ui, &r, "This picture could not be loaded."); }
                 }
                 _ => {
-                    ui.label(RichText::new("Loading…").color(t.muted));
+                    { let r = ui.label(RichText::new("Loading…").color(t.muted)); crate::a11y::reachable(ui, &r, "Loading…"); }
                 }
             }
-            ui.add(egui::Label::new(RichText::new(&alt).color(t.muted)).wrap());
+            // The picture's description is a Tab stop of its own (1.1.1).
+            let r = ui.add(egui::Label::new(RichText::new(&alt).color(t.muted)).wrap());
+            crate::a11y::reachable(ui, &r, &alt);
             if widgets::labelled_button(ui, "Enlarge", &format!("Enlarge picture {}", i + 1), Kind::Secondary, 0.0).clicked() {
                 self.dialog = Some(Dialog::Picture { id: entry.app.id.clone(), index: i });
                 self.dialog_opened = false;
@@ -473,28 +480,26 @@ impl LauncherApp {
 
     fn release_notes(&mut self, ui: &mut Ui, entry: &AppRelease, t: &Tokens) {
         let Some(r) = &entry.release else {
-            ui.label(RichText::new("No release published yet").color(t.muted));
+            { let r = ui.label(RichText::new("No release published yet").color(t.muted)); crate::a11y::reachable(ui, &r, "No release published yet"); }
             return;
         };
         let r_heading = ui.label(RichText::new(format!("v{}", r.version_text())).size(24.0).family(theme::bold()).color(t.ink_strong));
-        let title = format!("What's new in {}", r.version_text());
-        ui.ctx().accesskit_node_builder(r_heading.id, |node| {
-            node.set_role(Role::Heading);
-            node.set_level(3);
-            node.set_label(title);
-        });
+        // A Tab stop read as a heading.
+        crate::a11y::reachable_heading(ui, &r_heading, &format!("What's new in {}", r.version_text()), 3);
         let date = date_text(&r.published_at);
+        let mut doc = markdown::Doc::new(ui);
         if !date.is_empty() {
-            ui.label(RichText::new(date).color(t.muted));
+            doc.note(&format!("Released {date}"));
         }
         if r.notes.trim().is_empty() {
-            ui.label(RichText::new("No notes were published with this release.").color(t.muted));
+            doc.note("No notes were published with this release.");
         } else {
             let base = format!("https://raw.githubusercontent.com/{}/HEAD/", entry.app.repo);
             let (blocks, _) = markdown::parse(&r.notes, &base);
-            if let Some(url) = markdown::show(ui, &blocks, 4, true) {
-                self.open_target(&url);
-            }
+            doc.blocks(&blocks, true);
+        }
+        if let Some(url) = doc.show(ui, ("notes", &entry.app.id), &format!("What's new in {}", r.version_text())) {
+            self.open_target(&url);
         }
         ui.add_space(8.0);
         let page = r.page_url.clone();
@@ -512,25 +517,21 @@ impl LauncherApp {
         let ctx = ui.ctx().clone();
         let heading = |ui: &mut Ui, text: &str| {
             let r = ui.label(RichText::new(text).size(16.0).family(theme::semibold()).color(t.ink_strong));
-            // A heading needs its words as its name, or a screen reader says only "heading".
-            let name = text.to_string();
-            ui.ctx().accesskit_node_builder(r.id, |node| {
-                node.set_role(Role::Heading);
-                node.set_level(3);
-                node.clear_value();
-                node.set_label(name);
-            });
+            // A Tab stop read as a heading.
+            crate::a11y::reachable_heading(ui, &r, text, 3);
         };
         heading(ui, "Installation");
         let record = self.installed.get(&id).cloned();
         let row = |ui: &mut Ui, label: &str, value: &str| {
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let r = ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new(label).color(t.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(value).color(t.ink));
                 });
             });
+            // The row is a Tab stop read as "Version: 1.2" (1.3.1, 2.1.1).
+            widgets::readable(ui, r.response.rect, label, &format!("{label}: {value}"));
         };
         match &record {
             Some(record) => {
@@ -544,7 +545,7 @@ impl LauncherApp {
                     row(ui, "Installed on", at);
                 }
                 if let Some(path) = location_path(record) {
-                    ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let place = ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.label(RichText::new("Location").color(t.muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -555,6 +556,8 @@ impl LauncherApp {
                             ui.add(egui::Label::new(RichText::new(&path).color(t.ink)).truncate());
                         });
                     });
+                    // The whole path, even when cut short on screen, is a Tab stop after Copy path.
+                    widgets::readable(ui, place.response.rect, "location", &format!("Location: {path}"));
                 }
             }
             None => {

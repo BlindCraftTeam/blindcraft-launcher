@@ -1,10 +1,9 @@
-//! Just enough Markdown for READMEs and release notes, drawn so a screen reader gets the same
-//! structure a sighted reader sees (1.3.1): real headings, real lists (numbered ones keep their
-//! numbers), links that can be reached with Tab and opened, code marked as code, tables as real
-//! tables with column headers, and pictures by their description.
+//! Just enough Markdown for READMEs and release notes, shown in a read-only text box ([`Doc`])
+//! that Tab reaches and the arrow keys read line by line: headings, lists (numbered ones keep
+//! their numbers), code, tables a row to a line, and pictures by their description. The links
+//! follow the box, where Tab reaches them and Enter opens them.
 
-use egui::accesskit::Role;
-use egui::{RichText, Ui, UiBuilder};
+use egui::Ui;
 
 use crate::a11y;
 
@@ -335,135 +334,186 @@ fn push_picture(out: &mut Vec<Picture>, found: &mut Vec<Picture>, alt: String, u
     }
 }
 
-/// Draws blocks, with headings shifted so the text's top level sits at `top_level`. Pictures in
-/// the text are shown as links named by their description when `images` (a README's pictures
-/// have their own Gallery tab instead). Returns the address of a link that was activated.
-pub(crate) fn show(ui: &mut Ui, blocks: &[Block], top_level: usize, images: bool) -> Option<String> {
-    let min = blocks.iter().filter_map(|b| if let Block::Heading(l, _) = b { Some(*l) } else { None }).min().unwrap_or(1);
-    let mut opened = None;
-    let mut i = 0;
-    while i < blocks.len() {
-        match &blocks[i] {
-            Block::Heading(level, text) => {
-                ui.add_space(4.0);
-                a11y::heading(ui, text, (top_level + level - min).min(6));
-            }
-            Block::Paragraph(inlines) => {
-                let got = show_inlines(ui, inlines);
-                if opened.is_none() {
-                    opened = got;
-                }
-            }
-            Block::Item { .. } => {
-                // A run of items is one list.
-                let start = i;
-                while i + 1 < blocks.len() && matches!(blocks[i + 1], Block::Item { .. }) {
-                    i += 1;
-                }
-                let items = &blocks[start..=i];
-                let name = format!("List, {} items", items.len());
-                ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label(name), |ui| {
-                    for (n, block) in items.iter().enumerate() {
-                        let Block::Item { number, text } = block else { continue };
-                        let mark = number.map_or_else(|| "•".to_string(), |k| format!("{k}."));
-                        let label = format!("{}{}", number.map_or_else(String::new, |k| format!("{k}. ")), plain(text));
-                        ui.scope_builder(UiBuilder::new().id_salt(("md-item", n)).accessibility_role(Role::ListItem).accessibility_label(label), |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                let m = ui.label(&mark);
-                                // The bullet is drawn; the item's name already has the number.
-                                ui.ctx().accesskit_node_builder(m.id, |node| node.set_hidden());
-                                let got = show_inlines(ui, text);
-                                if opened.is_none() {
-                                    opened = got;
-                                }
-                            });
-                        });
-                    }
-                });
-            }
-            Block::Code(text) => {
-                ui.scope_builder(UiBuilder::new().accessibility_role(Role::Code).accessibility_label("Code"), |ui| {
-                    a11y::text(ui, RichText::new(text).monospace());
-                });
-            }
-            Block::Table { header, rows } => show_table(ui, i, header, rows),
-            Block::Image { alt, url } => {
-                if images {
-                    let words = if alt.is_empty() { "Picture".to_string() } else { format!("Picture: {alt}") };
-                    if a11y::link(ui, &words).clicked() {
-                        opened = Some(url.clone());
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    opened
+/// Text for a screen reader in a program, not a web page: a read-only text box that Tab reaches,
+/// where the arrow keys read it line by line, as NVDA's own Add-on Store shows an add-on's
+/// details (1.3.1, 2.1.1, 4.1.2). It is drawn as styled text: headings larger, code in a fixed
+/// font. Its links follow it as real links a keyboard can reach and open.
+pub(crate) struct Doc {
+    text: String,
+    job: egui::text::LayoutJob,
+    links: Vec<(String, String)>,
+    body: egui::FontId,
+    ink: egui::Color32,
+    strong: egui::Color32,
+    muted: egui::Color32,
 }
 
-/// Text and links, wrapped; links are real links a keyboard can reach. Returns the address of a
-/// link that was activated.
-fn show_inlines(ui: &mut Ui, inlines: &[Inline]) -> Option<String> {
-    if !inlines.iter().any(|i| matches!(i, Inline::Link { .. })) {
-        a11y::text(ui, plain(inlines));
-        return None;
+impl Doc {
+    pub(crate) fn new(ui: &Ui) -> Self {
+        let t = crate::theme::Tokens::get(ui.ctx());
+        Self { text: String::new(), job: egui::text::LayoutJob::default(), links: Vec::new(), body: egui::TextStyle::Body.resolve(ui.style()), ink: t.ink, strong: t.ink_strong, muted: t.muted }
     }
-    let mut opened = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
+
+    fn push(&mut self, text: &str, font: egui::FontId, color: egui::Color32) {
+        self.text.push_str(text);
+        self.job.append(text, 0.0, egui::TextFormat { font_id: font, color, ..Default::default() });
+    }
+
+    /// A new line before what comes next; a blank line between blocks.
+    fn start(&mut self, blank: bool) {
+        if !self.text.is_empty() {
+            let (font, ink) = (self.body.clone(), self.ink);
+            self.push(if blank { "\n\n" } else { "\n" }, font, ink);
+        }
+    }
+
+    pub(crate) fn heading(&mut self, text: &str) {
+        self.start(true);
+        let font = egui::FontId::new(self.body.size * 1.2, crate::theme::semibold());
+        let strong = self.strong;
+        self.push(text.trim(), font, strong);
+    }
+
+    /// A paragraph, its spaces and line breaks evened out.
+    pub(crate) fn para(&mut self, text: &str) {
+        self.para_in(text, self.ink, self.body.size);
+    }
+
+    /// A paragraph in quieter text (a date, a version line).
+    pub(crate) fn note(&mut self, text: &str) {
+        self.para_in(text, self.muted, self.body.size * 0.9);
+    }
+
+    /// A paragraph in a size of its own (an app's description under its name).
+    pub(crate) fn para_in(&mut self, text: &str, color: egui::Color32, size: f32) {
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() {
+            return;
+        }
+        self.start(true);
+        self.push(&words, egui::FontId::new(size, self.body.family.clone()), color);
+    }
+
+    /// Lines kept together, one under another (facts such as "Version: 1.2").
+    pub(crate) fn lines(&mut self, lines: &[String]) {
+        for (n, line) in lines.iter().enumerate() {
+            self.start(n == 0);
+            let (font, ink) = (self.body.clone(), self.ink);
+            self.push(line.trim(), font, ink);
+        }
+    }
+
+    /// Markdown blocks. Pictures are listed as "Picture:" lines with a link to each when `images`.
+    pub(crate) fn blocks(&mut self, blocks: &[Block], images: bool) {
+        let mut in_list = false;
+        for block in blocks {
+            let item = matches!(block, Block::Item { .. });
+            match block {
+                Block::Heading(_, text) => self.heading(text),
+                Block::Paragraph(inlines) => {
+                    self.take_links(inlines);
+                    self.para(&plain(inlines));
+                }
+                Block::Item { number, text } => {
+                    self.take_links(text);
+                    self.start(!in_list);
+                    let mark = number.map_or_else(|| "•".to_string(), |k| format!("{k}."));
+                    let (font, ink) = (self.body.clone(), self.ink);
+                    self.push(&format!("{mark} {}", plain(text)), font, ink);
+                }
+                Block::Code(code) => {
+                    self.start(true);
+                    let (font, ink) = (egui::FontId::monospace(self.body.size * 0.95), self.ink);
+                    self.push(code.trim_end(), font, ink);
+                }
+                Block::Table { header, rows } => {
+                    // Each row on a line of its own, each cell with its column's name.
+                    let lines: Vec<String> = rows
+                        .iter()
+                        .map(|cells| {
+                            cells
+                                .iter()
+                                .enumerate()
+                                .map(|(c, cell)| match header.get(c).filter(|h| !h.trim().is_empty()) {
+                                    Some(h) => format!("{h}: {cell}"),
+                                    None => cell.clone(),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .collect();
+                    self.lines(&lines);
+                }
+                Block::Image { alt, url } => {
+                    if images {
+                        let words = if alt.trim().is_empty() { "Picture".to_string() } else { format!("Picture: {}", alt.trim()) };
+                        self.para(&words);
+                        self.links.push((words, url.clone()));
+                    }
+                }
+            }
+            in_list = item;
+        }
+    }
+
+    fn take_links(&mut self, inlines: &[Inline]) {
         for i in inlines {
-            match i {
-                Inline::Text(t) => {
-                    ui.add(egui::Label::new(t.as_str()).wrap());
-                }
-                Inline::Link { text, url } => {
-                    let r = a11y::link(ui, text);
-                    crate::a11y::describe(ui, &r, url);
-                    if r.on_hover_text(url).clicked() {
-                        opened = Some(url.clone());
-                    }
-                }
+            if let Inline::Link { text, url } = i
+                && !self.links.iter().any(|(_, u)| u == url)
+            {
+                self.links.push((text.split_whitespace().collect::<Vec<_>>().join(" "), url.clone()));
             }
         }
-    });
-    opened
-}
+    }
 
-/// A Markdown table as a real table: a header row of column headers, then rows of cells, each
-/// with its row and column (1.3.1).
-fn show_table(ui: &mut Ui, index: usize, header: &[String], rows: &[Vec<String>]) {
-    let columns = header.len().max(rows.iter().map(Vec::len).max().unwrap_or(0));
-    let table = ui.scope_builder(UiBuilder::new().id_salt(("md-table", index)).accessibility_role(Role::Table).accessibility_label("Table"), |ui| {
-        egui::Grid::new(("md-grid", index)).striped(true).spacing([16.0, 6.0]).show(ui, |ui| {
-            let row_of = |ui: &mut Ui, r: usize, cells: &[String], role: Role| {
-                let row = ui.scope_builder(UiBuilder::new().id_salt(("md-row", r)).accessibility_role(Role::Row).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    for c in 0..columns {
-                        let text = cells.get(c).cloned().unwrap_or_default();
-                        let cell = ui.scope_builder(UiBuilder::new().id_salt(("md-cell", c)).accessibility_role(role).accessibility_label(text.clone()), |ui| {
-                            let rich = if role == Role::ColumnHeader { RichText::new(&text).strong() } else { RichText::new(&text) };
-                            let l = ui.add(egui::Label::new(rich).wrap());
-                            ui.ctx().accesskit_node_builder(l.id, |node| node.set_hidden());
-                        });
-                        ui.ctx().accesskit_node_builder(cell.response.id, |node| {
-                            node.set_row_index(r);
-                            node.set_column_index(c);
-                        });
-                    }
-                });
-                ui.ctx().accesskit_node_builder(row.response.id, |node| node.set_row_index(r));
-                ui.end_row();
-            };
-            row_of(ui, 0, header, Role::ColumnHeader);
-            for (r, cells) in rows.iter().enumerate() {
-                row_of(ui, r + 1, cells, Role::Cell);
-            }
-        });
-    });
-    let count = rows.len() + 1;
-    ui.ctx().accesskit_node_builder(table.response.id, |node| {
-        node.set_row_count(count);
-        node.set_column_count(columns);
-    });
+    /// Draws the text box, named `name`, then its links. Returns the address of a link that was
+    /// activated.
+    pub(crate) fn show(self, ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, name: &str) -> Option<String> {
+        let t = crate::theme::Tokens::get(ui.ctx());
+        let Doc { text, job, links, .. } = self;
+        let mut shown: &str = &text;
+        let mut layouter = |ui: &Ui, _: &dyn egui::TextBuffer, wrap: f32| {
+            let mut job = job.clone();
+            job.wrap.max_width = wrap;
+            ui.ctx().fonts_mut(|f| f.layout_job(job))
+        };
+        let salt = ui.scope_id().with(("doc", salt));
+        let out = egui::TextEdit::multiline(&mut shown)
+            .id(salt)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .desired_width(f32::INFINITY)
+            .desired_rows(1)
+            .layouter(&mut layouter)
+            .show(ui);
+        let resp = out.response;
+        let name = name.to_string();
+        ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(name));
+        if resp.gained_focus() {
+            resp.scroll_to_me(None);
+        }
+        if resp.has_focus() {
+            crate::widgets::paint_focus_ring(ui, resp.rect.expand(4.0), &t);
+        }
+        let mut opened = None;
+        if !links.is_empty() {
+            ui.add_space(6.0);
+            // One link to a line: a link split over two lines would be two Tab stops.
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                for (n, (words, url)) in links.iter().enumerate() {
+                    ui.push_id((salt, n), |ui| {
+                        let r = a11y::link(ui, words);
+                        a11y::describe(ui, &r, url);
+                        if r.on_hover_text(url.as_str()).clicked() {
+                            opened = Some(url.clone());
+                        }
+                    });
+                }
+            });
+        }
+        opened
+    }
 }
 
 #[cfg(test)]

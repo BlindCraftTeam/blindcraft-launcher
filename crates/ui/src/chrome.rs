@@ -315,9 +315,9 @@ impl LauncherApp {
                     ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, t.consent_action);
                     ui.painter().galley(rect.center() - tag.size() / 2.0, tag, t.on_accent);
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!("{} {} is available.", catalog::LAUNCHER_NAME, release.version_text())).family(theme::medium()).color(t.ink_strong),
-                    );
+                    let words = format!("{} {} is available.", catalog::LAUNCHER_NAME, release.version_text());
+                    let r = ui.label(RichText::new(&words).family(theme::medium()).color(t.ink_strong));
+                    crate::a11y::reachable(ui, &r, &words);
                     // What's new, the update button, then Dismiss: in the order they are seen.
                     widgets::right_aligned(ui, "launcher-banner", |ui| {
                         let link = widgets::hud(ui, "What's new ↗", t.accent_ink).interact(Sense::click());
@@ -404,7 +404,9 @@ impl LauncherApp {
         }
         if let Some(err) = self.catalog.list_error.clone() {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("The live list of apps could not be read, so the built-in list is shown. {err}")).color(t.bad));
+            let words = format!("The live list of apps could not be read, so the built-in list is shown. {err}");
+            let r = ui.label(RichText::new(&words).color(t.bad));
+            crate::a11y::reachable(ui, &r, &words);
         }
     }
 

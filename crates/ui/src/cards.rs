@@ -181,9 +181,6 @@ impl LauncherApp {
         // The whole card opens the app's details.
         let open = ui.interact(rect, ui.scope_id().with("card-open"), Sense::click());
         open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} details")));
-        // What the card shows is read with its button, which Tab reaches (1.3.1, 2.1.1).
-        let about = format!("{}. By {}. {}", entry.app.description, entry.app.publisher, self.version_words(entry, status)).trim_start_matches(". ").to_string();
-        crate::a11y::describe(ui, &open, &about);
         self.take_focus(&FocusTarget::Details(id.clone()), &open);
         if open.gained_focus() {
             open.scroll_to_me(None);
@@ -229,6 +226,9 @@ impl LauncherApp {
                 ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, t.muted));
             });
         }
+        // The publisher and version line is its own Tab stop (1.3.1, 2.1.1).
+        let meta_words = format!("By {}. {}", entry.app.publisher, self.version_words(entry, status));
+        widgets::readable(&meta, meta.min_rect(), "meta", &meta_words);
 
         let busy = self.jobs.contains_key(&id);
 
@@ -249,7 +249,7 @@ impl LauncherApp {
                 ui.set_min_width(w);
                 // "Problem:" is shown too, so it isn't told by colour alone (1.4.1).
                 let r = ui.add(egui::Label::new(RichText::new(format!("Problem: {text}")).size(12.0).color(t.bad)).truncate());
-                crate::a11y::name(ui, &r, &format!("Problem: {text}"));
+                crate::a11y::reachable(ui, &r, &format!("Problem: {text}"));
             });
         } else if !status.is_installed()
             && let Some((size, tip)) = self.download_size(entry)
@@ -258,8 +258,8 @@ impl LauncherApp {
                 actions.add(egui::Image::new(image).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
             }
             let r = actions.add(egui::Label::new(RichText::new(size).size(12.0).color(t.muted)).selectable(false));
-            // What the hover text says ("AppImage, 12 MB") is also the label's name.
-            crate::a11y::name(&actions, &r, &tip);
+            // What the hover text says ("AppImage, 12 MB") is what Tab reads.
+            crate::a11y::reachable(&actions, &r, &format!("Download size: {tip}"));
             r.on_hover_text(tip);
         }
         let action = self.primary_of(&ctx, entry, status);
@@ -552,10 +552,6 @@ impl LauncherApp {
                     let rect = ui.max_rect();
                     let open = ui.interact(rect, ui.scope_id().with(("row-open", &id)), Sense::click());
                     open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} details")));
-                    // The row's description, publisher and version are read with its button, as
-                    // on the cards, so Tab alone reaches them (1.3.1, 2.1.1).
-                    let about = format!("{}. By {}. {}", entry.app.description, entry.app.publisher, self.version_words(entry, self.status_of(entry))).trim_start_matches(". ").to_string();
-                    crate::a11y::describe(ui, &open, &about);
                     self.take_focus(&FocusTarget::Details(id.clone()), &open);
                     if open.gained_focus() {
                         open.scroll_to_me(None);
@@ -572,17 +568,34 @@ impl LauncherApp {
                     let label = ui.add(egui::Label::new(widgets::wordmark_text(ui, &name, ink, 15.0)).selectable(false).truncate());
                     // The button covering the cell already says the name: once is enough.
                     ui.ctx().accesskit_node_builder(label.id, |node| node.set_hidden());
+                    // In a narrow window the Description and Publisher columns aren't shown; their
+                    // text is still a Tab stop, after the name (1.3.1, 1.4.10).
+                    let has = |name: &str| columns.iter().any(|(c, _)| *c == name);
+                    let mut hidden = Vec::new();
+                    if !has("Description") && !entry.app.description.trim().is_empty() {
+                        hidden.push(entry.app.description.trim().to_string());
+                    }
+                    if !has("Publisher") && !entry.app.publisher.trim().is_empty() {
+                        hidden.push(format!("By {}", entry.app.publisher.trim()));
+                    }
+                    if !hidden.is_empty() {
+                        widgets::readable(ui, rect, "about", &hidden.join(". "));
+                    }
                 }),
-                // Each cell is named by its text, so the labels inside aren't read again.
+                // Each cell is named by its text and is a Tab stop read the same, the whole text even
+                // when it is cut short on screen (1.3.1, 2.1.1).
                 "Description" => cell(ui, &mut |ui| {
+                    widgets::readable(ui, ui.max_rect(), *column, &words);
                     let r = ui.add(egui::Label::new(RichText::new(&entry.app.description).color(t.muted)).truncate().selectable(false));
                     crate::a11y::said_already(ui, &r);
                 }),
                 "Publisher" => cell(ui, &mut |ui| {
+                    widgets::readable(ui, ui.max_rect(), *column, &words);
                     let r = ui.add(egui::Label::new(format!("by {}", entry.app.publisher)).truncate().selectable(false));
                     crate::a11y::said_already(ui, &r);
                 }),
                 "Version" => cell(ui, &mut |ui| {
+                    widgets::readable(ui, ui.max_rect(), *column, &words);
                     let inner = ui.scope_builder(UiBuilder::new().accessibility_role(Role::GenericContainer), |ui| self.version_cell(ui, entry, status, ink, &t));
                     crate::a11y::said_already(ui, &inner.response);
                 }),
@@ -732,5 +745,6 @@ fn blurb(ui: &mut Ui, text: &str, color: Color32) {
     job.wrap.break_anywhere = false;
     job.wrap.overflow_character = Some('…');
     let r = ui.add(egui::Label::new(job).selectable(false));
-    crate::a11y::name(ui, &r, text);
+    // A Tab stop read as the whole description, even when cut to one line on screen.
+    crate::a11y::reachable(ui, &r, text);
 }
