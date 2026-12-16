@@ -26,8 +26,6 @@ use crate::app::{Dialog, FocusTarget, LauncherApp, Screen};
 use crate::theme;
 use crate::widgets::{self, Kind};
 
-/// Add-ons shown at a time; "Show more" adds this many.
-const PAGE: usize = 40;
 /// How long after the last keystroke or filter change the number of matches is announced.
 const ANNOUNCE_AFTER: Duration = Duration::from_millis(700);
 /// How often NVDA's add-ons folder is read again while the page shows (NVDA finishes staged
@@ -124,7 +122,6 @@ pub(crate) struct NvdaAddons {
     section: Section,
     pub(crate) query: String,
     category: String,
-    limit: usize,
     changed: Option<Instant>,
     /// The row's key, the work and its result.
     job: Option<(String, Work, Receiver<Result<String, String>>)>,
@@ -211,7 +208,6 @@ impl Default for NvdaAddons {
             section: Section::All,
             query: String::new(),
             category: String::new(),
-            limit: PAGE,
             changed: None,
             job: None,
             table_view: true,
@@ -761,26 +757,16 @@ impl LauncherApp {
                 }
                 return;
             }
-            let limit = self.nvda.limit.min(shown.len());
-            let rows = self.nvda.display_rows(&shown[..limit], &extra);
+            // Every matching add-on is shown.
+            let rows = self.nvda.display_rows(&shown, &extra);
             if self.nvda.table_view {
                 self.addon_table(ui, &rows);
             } else {
                 self.addon_cards(ui, &rows);
             }
-            let left = shown.len() - limit;
-            if left > 0 {
-                ui.add_space(16.0);
-                let more = PAGE.min(left);
-                if widgets::button(ui, &format!("Show {more} more ({left} not shown)"), Kind::Secondary, 0.0).clicked() {
-                    self.nvda.limit += PAGE;
-                    self.set_status(format!("{} add-ons shown.", limit + more));
-                }
-            }
             ui.add_space(24.0);
         });
         if before != (self.nvda.query.clone(), self.nvda.category.clone(), self.nvda.section) {
-            self.nvda.limit = PAGE;
             self.nvda.changed = Some(Instant::now());
         }
     }
@@ -1083,6 +1069,10 @@ impl LauncherApp {
                 }
                 for (n, (row, here)) in rows.iter().enumerate() {
                     let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::hover());
+                    // Only rows on screen or near it are built (see `widgets::row_needed`).
+                    if !widgets::row_needed(ui, area, widgets::focus_wanted(self.focus.as_ref(), &row.key())) {
+                        continue;
+                    }
                     if ui.rect_contains_pointer(area) {
                         ui.painter().rect_filled(area, 0.0, t.table_row_hover);
                     }
@@ -1190,6 +1180,12 @@ impl LauncherApp {
         ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label(format!("NVDA add-ons, {}", rows.len())), |ui| {
             for chunk in rows.chunks(cols) {
                 let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                // Only cards on screen or near it are built (see `widgets::row_needed`).
+                let wanted = chunk.iter().any(|(row, _)| widgets::focus_wanted(self.focus.as_ref(), &row.key()));
+                if !widgets::row_needed(ui, area, wanted) {
+                    ui.add_space(16.0);
+                    continue;
+                }
                 for (column, (row, here)) in chunk.iter().enumerate() {
                     let rect = egui::Rect::from_min_size(area.min + egui::vec2((card_w + gap) * column as f32, 0.0), egui::vec2(card_w, height));
                     let hover = ui.rect_contains_pointer(rect);
@@ -1415,11 +1411,6 @@ impl LauncherApp {
     /// Closes the panel; focus goes back to the add-on's name or card, shown on the page.
     fn close_nvda_details(&mut self, key: &str) {
         self.screen = Screen::Catalog;
-        if let Some(at) = self.nvda.shown().iter().position(|&i| self.nvda.loaded.as_ref().is_some_and(|l| l.rows[i].key().eq_ignore_ascii_case(key)))
-            && at >= self.nvda.limit
-        {
-            self.nvda.limit = (at / PAGE + 1) * PAGE;
-        }
         self.focus = Some(details_target(key));
         self.set_status("NVDA add-ons.");
     }

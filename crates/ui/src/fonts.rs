@@ -29,8 +29,6 @@ use crate::widgets::{self, Kind};
 /// The Craft apps' font preview server (ArtCraft Launcher's default), used while neither
 /// `CRAFT_FONT_PREVIEW_URL` nor the font store's setting names another.
 pub(crate) const DEFAULT_PREVIEW_SERVICE: &str = "https://fonts.artcraft.build";
-/// Families shown at a time; "Show more" adds this many.
-const PAGE: usize = 40;
 /// How long after the last keystroke or filter change the number of matches is announced.
 const ANNOUNCE_AFTER: Duration = Duration::from_millis(700);
 /// How often the download and sharing choices are read again (another Craft app may change them).
@@ -102,7 +100,6 @@ pub(crate) struct Fonts {
     script: String,
     variable_only: bool,
     order: Order,
-    limit: usize,
     job: Option<(String, Work, Receiver<Result<String, String>>)>,
     /// When a filter last changed, for announcing the number of matches.
     changed: Option<Instant>,
@@ -143,7 +140,6 @@ impl Default for Fonts {
             script: String::new(),
             variable_only: false,
             order: Order::Catalog,
-            limit: PAGE,
             job: None,
             changed: None,
             downloads: None,
@@ -587,21 +583,11 @@ impl LauncherApp {
                 }
                 return;
             }
-            let limit = self.fonts.limit.min(shown.len());
+            // Every matching font is shown; previews load only for those on screen.
             if self.fonts.list_view {
-                self.font_rows(ui, &shown[..limit], &favourites);
+                self.font_rows(ui, &shown, &favourites);
             } else {
-                self.font_cards(ui, &shown[..limit], &favourites);
-            }
-            let left = shown.len() - limit;
-            if left > 0 {
-                ui.add_space(16.0);
-                let more = PAGE.min(left);
-                let label = format!("Show {more} more ({left} not shown)");
-                if widgets::button(ui, &label, Kind::Secondary, 0.0).clicked() {
-                    self.fonts.limit += PAGE;
-                    self.set_status(format!("{} fonts shown.", limit + more));
-                }
+                self.font_cards(ui, &shown, &favourites);
             }
             ui.add_space(24.0);
         });
@@ -615,7 +601,6 @@ impl LauncherApp {
             self.fonts.section,
         );
         if before != after {
-            self.fonts.limit = PAGE;
             self.fonts.changed = Some(Instant::now());
         }
     }
@@ -877,6 +862,12 @@ impl LauncherApp {
         ui.scope_builder(UiBuilder::new().accessibility_role(Role::List).accessibility_label("Fonts"), |ui| {
             for chunk in shown.chunks(cols) {
                 let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                // Only cards on screen or near it are built (see `widgets::row_needed`).
+                let wanted = chunk.iter().any(|&i| widgets::focus_wanted(self.focus.as_ref(), &self.fonts.rows[i].family));
+                if !widgets::row_needed(ui, area, wanted) {
+                    ui.add_space(16.0);
+                    continue;
+                }
                 for (column, &i) in chunk.iter().enumerate() {
                     let row = self.fonts.rows[i].clone();
                     let rect = egui::Rect::from_min_size(area.min + egui::vec2((card_w + gap) * column as f32, 0.0), egui::vec2(card_w, height));
@@ -891,7 +882,8 @@ impl LauncherApp {
                     );
                     let rule = rect.bottom() - foot;
                     // The sample, drawn in the font: hidden from screen readers, which hear the name.
-                    let family = self.fonts.typeface(&ctx, &row);
+                    // The font is loaded only once its card is on screen.
+                    let family = if ui.is_rect_visible(rect) { self.fonts.typeface(&ctx, &row) } else { FontFamily::Proportional };
                     let preview = egui::Rect::from_min_max(rect.min + egui::vec2(18.0, 0.0), egui::pos2(rect.right() - 54.0, rule));
                     let mut job = egui::text::LayoutJob::simple_singleline(sample.clone(), egui::FontId::new(size, family), t.ink);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(preview.width());
@@ -978,8 +970,13 @@ impl LauncherApp {
                     });
                 }
                 for (n, &i) in shown.iter().enumerate() {
-                    let row = self.fonts.rows[i].clone();
                     let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), egui::Sense::hover());
+                    // Only rows on screen or near it are built (see `widgets::row_needed`).
+                    let wanted = widgets::focus_wanted(self.focus.as_ref(), &self.fonts.rows[i].family);
+                    if !widgets::row_needed(ui, area, wanted) {
+                        continue;
+                    }
+                    let row = self.fonts.rows[i].clone();
                     if ui.rect_contains_pointer(area) {
                         ui.painter().rect_filled(area, 0.0, t.table_row_hover);
                     }
@@ -1030,7 +1027,8 @@ impl LauncherApp {
                     place(&r, cell.response.id, column);
                     column += 1;
                     // The preview is drawn in the font itself; its cell says in words what it shows.
-                    let family = self.fonts.typeface(&ctx, &row);
+                    // The font is loaded only once its row is on screen.
+                    let family = if ui.is_rect_visible(area) { self.fonts.typeface(&ctx, &row) } else { FontFamily::Proportional };
                     let prect = egui::Rect::from_x_y_ranges(preview.clone(), area.y_range());
                     let shown_in = if row.installed { format!("{sample}, shown in {}", row.family) } else { format!("{sample}, a preview of {}", row.family) };
                     let cell = r.scope_builder(UiBuilder::new().max_rect(prect).accessibility_role(Role::Cell).accessibility_label(shown_in.clone()), |ui| {

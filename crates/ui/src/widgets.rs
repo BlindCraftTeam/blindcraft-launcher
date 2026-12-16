@@ -90,6 +90,32 @@ pub fn readable(ui: &Ui, rect: Rect, salt: impl std::hash::Hash + std::fmt::Debu
     resp
 }
 
+/// Whether a row of a long list at `rect` is built this frame. Every row takes its room, so the
+/// list scrolls through all of them, but only rows on screen or near it are built, with the row
+/// that has focus and the rows next to it, so Tab moves on through the whole list (the page
+/// scrolls with focus). `wanted` builds a row that focus is about to go to. A screen reader's
+/// tree stays small, so typing in a search stays quick: on Linux each item is a D-Bus object.
+pub fn row_needed(ui: &Ui, rect: Rect, wanted: bool) -> bool {
+    if wanted {
+        return true;
+    }
+    let clip = ui.clip_rect();
+    let margin = rect.height() * 4.0 + 200.0;
+    if rect.max.y >= clip.min.y - margin && rect.min.y <= clip.max.y + margin {
+        return true;
+    }
+    let ctx = ui.ctx();
+    let reach = rect.height() * 1.5;
+    ctx.memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+        .is_some_and(|r| r.rect.center().y >= rect.min.y - reach && r.rect.center().y <= rect.max.y + reach)
+}
+
+/// Whether focus is to go to one of an item's controls (`FocusTarget::Named` "kind:item").
+pub fn focus_wanted(focus: Option<&crate::app::FocusTarget>, item: &str) -> bool {
+    matches!(focus, Some(crate::app::FocusTarget::Named(n)) if n.split_once(':').is_some_and(|(_, k)| k.eq_ignore_ascii_case(item)))
+}
+
 pub fn paint_focus_ring(ui: &Ui, rect: Rect, t: &Tokens) {
     let parent = ui.layer_id();
     let ring = egui::LayerId::new(parent.order, parent.id.with("focus-ring"));
