@@ -530,6 +530,7 @@ Speech synthesizers, switching voices and languages, and how NVDA speaks numbers
 - `globalSonicPitch` Global Sonic Pitch
 - `googleTtsForNvda` Google TTS For NVDA
 - `Hear2ReadNG` Hear2Read Indic Speech Synthesizer
+- [NVDA IBMTTS Driver](https://github.com/davidacm/NVDA-IBMTTS-Driver)
 - `LangDetectSpeech` LangDetectSpeech
 - `deltaTalk` MicroPower DeltaTalk TTS
 - `numberLanguage` Number Language
