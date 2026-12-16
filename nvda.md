@@ -516,6 +516,7 @@ Speech synthesizers, switching voices and languages, and how NVDA speaks numbers
 - `cedar` Cedar
 - `charDescMerge` Char Desc Merge
 - `contextualPronunciation` Context-aware pronunciation normalization
+- https://github.com/alexoloopios/dectalk-nvda
 - `dengjen_neural_voices` Dengjen Neural Voices
 - `dialingo` Dialingo
 - `DictionaryDisplayLite` DictionaryManager
