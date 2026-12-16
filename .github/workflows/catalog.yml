@@ -1,5 +1,5 @@
-# Builds catalog.json, everything BlindCraft Launcher shows from GitHub, and puts it on the
-# `catalog` branch, where every launcher reads it (one small request, answered "not changed"
+# Builds catalog.json, everything BlindCraft Launcher shows from GitHub, with copies of the apps'
+# icons and README pictures, and puts them on the `catalog` branch, where every launcher reads it (one small request, answered "not changed"
 # most of the time) instead of asking GitHub's API itself.
 # - Every 30 minutes, for new releases.
 # - When apps.md, nvda.md or announcements.json changes on main, so a new app or add-on shows
@@ -49,11 +49,11 @@ jobs:
       - name: Build the catalog
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: cargo run --release --locked -p catalog-builder -- "$RUNNER_TEMP/catalog.json"
+        run: cargo run --release --locked -p catalog-builder -- "$RUNNER_TEMP/catalog"
       - name: Publish it on the catalog branch
         run: |
           set -eu
-          new="$RUNNER_TEMP/catalog.json"
+          new="$RUNNER_TEMP/catalog/catalog.json"
           # The catalog now on the branch, if any.
           if git fetch --depth 1 origin catalog 2>/dev/null; then
             git show FETCH_HEAD:catalog.json > "$RUNNER_TEMP/old.json" || true
@@ -63,7 +63,8 @@ jobs:
           import json, sys, time
           old, new = (json.load(open(p)) for p in sys.argv[1:3])
           recent = time.time() - old.get("built_at", 0) < 3 * 60 * 60
-          print("yes" if old.get("replies") == new.get("replies") and recent else "no")
+          same = all(old.get(k) == new.get(k) for k in ("replies", "extras", "pictures"))
+          print("yes" if same and recent else "no")
           EOF
             )
             if [ "$same" = yes ]; then
@@ -73,12 +74,12 @@ jobs:
           fi
           work="$RUNNER_TEMP/branch"
           git init -q "$work"
-          cp "$new" "$work/catalog.json"
+          cp -r "$RUNNER_TEMP/catalog/." "$work/"
           cd "$work"
           git config user.name "The Blind Craft Team"
           git config user.email "343746927+BlindCraftDev@users.noreply.github.com"
           git checkout -q -b catalog
-          git add catalog.json
+          git add -A
           git commit -q -m "Catalog of $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" catalog
-          echo "Pushed a new catalog: $(wc -c < catalog.json) bytes."
+          echo "Pushed a new catalog: $(wc -c < catalog.json) bytes, $(find pictures -type f 2>/dev/null | wc -l) pictures."

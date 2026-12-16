@@ -2,6 +2,7 @@
 //! fits this computer, and version numbers. Nothing here touches the network or the disk.
 
 pub mod catalog;
+pub mod markdown;
 pub mod nvda_list;
 pub mod platform;
 pub mod release;

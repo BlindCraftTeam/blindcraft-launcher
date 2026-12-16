@@ -14,8 +14,11 @@
 //! Once the launcher has that file, every GitHub address it asks for is answered from it, and it
 //! never asks GitHub's API itself: the only request is for the catalog, sent with its ETag so an
 //! unchanged catalog costs a few bytes, and it doesn't count against GitHub's API limit. An old
-//! catalog is still used, marked as an old copy. Without any catalog yet (the first start with
-//! no connection to the catalog), GitHub is asked directly, as above.
+//! catalog is still used, marked as an old copy. Without any catalog yet (a first start with no
+//! connection), nothing is asked of GitHub: the built-in list is shown until the catalog arrives.
+//! The apps' icons and README pictures come from copies beside the catalog too. Only the files
+//! people download (apps, add-ons, the launcher's update) come from GitHub's release pages.
+//! The saved replies, ETags and budget below are what the catalog builder uses.
 //!
 //! [`catalog::CATALOG_URL`]: blindcraft_core::catalog::CATALOG_URL
 
@@ -54,6 +57,8 @@ pub enum HttpError {
     Status(u16),
     /// The reply couldn't be read.
     Body(String),
+    /// The launcher has no catalog yet, and asks GitHub for nothing without one.
+    NoCatalog,
 }
 
 impl std::fmt::Display for HttpError {
@@ -67,6 +72,7 @@ impl std::fmt::Display for HttpError {
             Self::Network(e) => write!(f, "GitHub could not be reached ({e}). Check the internet connection and try again."),
             Self::Status(code) => write!(f, "GitHub answered with error {code}. Try again later."),
             Self::Body(e) => write!(f, "GitHub's reply could not be read ({e}). Try again later."),
+            Self::NoCatalog => write!(f, "The list from the BlindCraft Team hasn't been downloaded yet. Check the internet connection; it is tried again every few minutes."),
         }
     }
 }
@@ -122,6 +128,14 @@ pub struct CatalogFile {
     /// When the workflow built it (Unix seconds).
     pub built_at: i64,
     pub replies: std::collections::BTreeMap<String, Option<String>>,
+    /// What the builder works out itself, by name: a GitHub add-on's entry in the NVDA Add-on
+    /// Store's form (`nvda-entry:owner/repo`).
+    #[serde(default)]
+    pub extras: std::collections::BTreeMap<String, String>,
+    /// README pictures copied next to the catalog: each picture's address, and the file's path
+    /// beside `catalog.json` (`pictures/…`).
+    #[serde(default)]
+    pub pictures: std::collections::BTreeMap<String, String>,
 }
 
 /// The catalog as kept on disk with its ETag.
@@ -171,6 +185,7 @@ pub struct Client {
 struct Recording {
     token: Option<String>,
     replies: Mutex<std::collections::BTreeMap<String, Option<String>>>,
+    extras: Mutex<std::collections::BTreeMap<String, String>>,
     errors: Mutex<Vec<String>>,
 }
 
@@ -242,8 +257,50 @@ impl Client {
     pub fn recording(cache_dir: PathBuf, token: Option<String>) -> Self {
         let mut client = Self::with_proxy(cache_dir, None);
         client.catalog = Mutex::new(CatalogState::default());
-        client.recording = Some(Recording { token, replies: Mutex::new(Default::default()), errors: Mutex::new(Vec::new()) });
+        client.recording = Some(Recording { token, replies: Mutex::new(Default::default()), extras: Mutex::new(Default::default()), errors: Mutex::new(Vec::new()) });
         client
+    }
+
+    /// The builder records something it worked out itself (see [`CatalogFile::extras`]).
+    pub fn record_extra(&self, key: &str, value: String) {
+        if let Some(r) = &self.recording
+            && let Ok(mut m) = r.extras.lock()
+        {
+            m.insert(key.to_string(), value);
+        }
+    }
+
+    /// The builder notes a failure of its own, so no catalog is written.
+    pub fn record_error(&self, text: String) {
+        if let Some(r) = &self.recording
+            && let Ok(mut e) = r.errors.lock()
+        {
+            e.push(text);
+        }
+    }
+
+    /// The builder's extras.
+    pub fn recorded_extras(&self) -> std::collections::BTreeMap<String, String> {
+        self.recording.as_ref().and_then(|r| r.extras.lock().ok().map(|m| m.clone())).unwrap_or_default()
+    }
+
+    /// Something the catalog builder worked out (see [`CatalogFile::extras`]), from the catalog;
+    /// in the builder, what it has recorded so far.
+    pub fn catalog_extra(&self, key: &str) -> Option<String> {
+        if let Some(r) = &self.recording {
+            return r.extras.lock().ok()?.get(key).cloned();
+        }
+        self.refresh_catalog(false);
+        let state = self.catalog.lock().ok()?;
+        state.saved.catalog.as_ref()?.extras.get(key).cloned()
+    }
+
+    /// The address of a README picture's copy beside the catalog, when the catalog has one.
+    fn picture_copy(&self, url: &str) -> Option<String> {
+        let state = self.catalog.lock().ok()?;
+        let path = state.saved.catalog.as_ref()?.pictures.get(url)?.clone();
+        let base = catalog_url();
+        Some(format!("{}{path}", &base[..base.rfind('/').map_or(0, |i| i + 1)]))
     }
 
     /// The builder's recorded replies, and the requests that failed (anything but "not found").
@@ -294,8 +351,7 @@ impl Client {
             return;
         }
         state.tried_at = now;
-        // BLINDCRAFT_CATALOG_URL reads a catalog from elsewhere (testing a new one).
-        let url = std::env::var("BLINDCRAFT_CATALOG_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| blindcraft_core::catalog::CATALOG_URL.to_string());
+        let url = catalog_url();
         let mut request = self.files.get(&url);
         if state.saved.catalog.is_some()
             && let Some(etag) = &state.saved.etag
@@ -324,19 +380,20 @@ impl Client {
                     Err(e) => log::line(format!("catalog: could not be read: {e}")),
                 }
             }
-            Err(e) => log::line(format!("catalog: not reached, using {}: {e}", if state.saved.catalog.is_some() { "the saved copy" } else { "GitHub directly" })),
+            Err(e) => log::line(format!("catalog: not reached{}: {e}", if state.saved.catalog.is_some() { ", using the saved copy" } else { "; nothing from GitHub until it is" })),
         }
     }
 
-    /// The catalog's answer for a GitHub address: `None` when there is no catalog (GitHub is
-    /// asked directly then).
+    /// The catalog's answer for a GitHub address (`None` for any other address, and in the
+    /// builder). GitHub itself is never asked: without a catalog yet, the answer is
+    /// [`HttpError::NoCatalog`].
     fn from_catalog(&self, url: &str, asked: bool) -> Option<Result<Reply, HttpError>> {
         if self.recording.is_some() || !is_github(url) {
             return None;
         }
         self.refresh_catalog(asked);
         let state = self.catalog.lock().ok()?;
-        let catalog = state.saved.catalog.as_ref()?;
+        let Some(catalog) = state.saved.catalog.as_ref() else { return Some(Err(HttpError::NoCatalog)) };
         let old = Local::now().timestamp() - catalog.built_at > CATALOG_OLD_AFTER;
         Some(match catalog.replies.get(url) {
             Some(Some(body)) => Ok(Reply { body: body.clone(), stale: old }),
@@ -351,6 +408,13 @@ impl Client {
     /// GETs a file (a picture) of at most `max` bytes. Kept on disk for a week, so a picture is
     /// fetched once, not every time the launcher opens.
     pub fn get_bytes(&self, url: &str, max: u64) -> Result<Vec<u8>, HttpError> {
+        // README pictures come from their copies beside the catalog, never from GitHub.
+        let source = if self.recording.is_some() {
+            url.to_string()
+        } else {
+            self.refresh_catalog(false);
+            self.picture_copy(url).ok_or(HttpError::NotFound)?
+        };
         let key = &crate::util::sha256_hex(url.as_bytes())[..24];
         let saved = self.cache_dir.join("files").join(key);
         let fresh = fs::metadata(&saved)
@@ -361,7 +425,7 @@ impl Client {
         if fresh && let Ok(bytes) = fs::read(&saved) {
             return Ok(bytes);
         }
-        let bytes = self.fetch_bytes(url, max)?;
+        let bytes = self.fetch_bytes(&source, max)?;
         let _ = crate::util::write_atomic(&saved, &bytes);
         Ok(bytes)
     }
@@ -588,6 +652,12 @@ impl Client {
     }
 }
 
+/// Where the catalog is read from: `BLINDCRAFT_CATALOG_URL` (testing a new one), else the
+/// launcher repository's `catalog` branch.
+fn catalog_url() -> String {
+    std::env::var("BLINDCRAFT_CATALOG_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| blindcraft_core::catalog::CATALOG_URL.to_string())
+}
+
 fn local_time(secs: i64) -> String {
     Local.timestamp_opt(secs, 0).single().map_or_else(|| "an unknown time".into(), |t| t.format("%Y-%m-%d %H:%M").to_string())
 }
@@ -632,7 +702,7 @@ mod tests {
             let mut replies = std::collections::BTreeMap::new();
             replies.insert("https://api.github.com/repos/o/r/releases/latest".to_string(), Some("{\"tag\":1}".to_string()));
             replies.insert("https://api.github.com/repos/o/none/releases/latest".to_string(), None);
-            state.saved.catalog = Some(CatalogFile { version: 1, built_at: now - 60, replies });
+            state.saved.catalog = Some(CatalogFile { version: 1, built_at: now - 60, replies, ..Default::default() });
         }
         let reply = client.get_api_as("https://api.github.com/repos/o/r/releases/latest", Ask::now()).unwrap();
         assert_eq!(reply.body, "{\"tag\":1}");
@@ -679,21 +749,17 @@ mod tests {
     }
 
     #[test]
-    fn a_spent_budget_asks_github_nothing() {
-        let dir = temp("spent-budget");
+    fn without_a_catalog_github_is_asked_nothing() {
+        let dir = temp("no-catalog");
         let client = Client::new(dir.clone());
-        let now = Local::now().timestamp();
-        while client.budget.take(Priority::User, now).is_ok() {}
+        // The catalog was just tried (and not reached): no request goes out in the test.
+        client.catalog.lock().unwrap().tried_at = Local::now().timestamp();
         let url = "https://api.github.com/repos/BlindCraftTeam/ScanCraft/releases/latest";
         put(&client, url, "saved", 2 * 60 * 60);
-        let reply = client.get_api_as(url, Ask::now()).unwrap();
-        assert!(reply.stale, "the saved reply, without a request");
-        let log = std::fs::read_to_string(dir.join("github-budget.json")).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&log).unwrap()["asked"].as_array().unwrap().len(), crate::github_budget::LIMIT);
-        assert!(client.held_until().is_some(), "the footer can say when GitHub is next asked");
-        // With nothing saved, the caller hears why.
-        let other = "https://api.github.com/repos/BlindCraftTeam/tagcraft/releases/latest";
-        assert!(matches!(client.get_api_as(other, Ask::now()), Err(HttpError::RateLimited { until: Some(_) })));
+        assert!(matches!(client.get_api_as(url, Ask::now()), Err(HttpError::NoCatalog)), "not even a saved reply from asking GitHub");
+        assert!(matches!(client.fetch("https://raw.githubusercontent.com/o/r/HEAD/nvda.md", 1024), Err(HttpError::NoCatalog)));
+        assert!(matches!(client.get_bytes("https://github.com/someone.png", 1024), Err(HttpError::NotFound)), "pictures only from the catalog's copies");
+        assert!(!dir.join("github-budget.json").exists() || client.budget.take(Priority::User, Local::now().timestamp()).is_ok(), "no GitHub request counted");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

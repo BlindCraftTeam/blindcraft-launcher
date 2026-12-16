@@ -199,44 +199,67 @@ pub struct Manifest {
     pub name: String,
     pub summary: String,
     pub version: String,
+    pub description: String,
+    pub author: String,
+    /// Its home page.
+    pub url: String,
+    /// `2024.1.0`.
+    pub minimum_nvda: String,
+    pub last_tested_nvda: String,
+    pub changelog: String,
 }
 
 /// Reads the top-level `key = value` lines of a `manifest.ini` (ConfigObj): quotes are taken off,
-/// and triple-quoted values that run over several lines are skipped.
+/// and triple-quoted values may run over several lines. Sections (`[translations]`) end it.
 pub fn parse_manifest(text: &str) -> Manifest {
     let mut manifest = Manifest::default();
-    let mut in_triple: Option<&str> = None;
-    for line in text.trim_start_matches('\u{feff}').lines() {
-        if let Some(quote) = in_triple {
-            if line.contains(quote) {
-                in_triple = None;
-            }
-            continue;
-        }
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    while let Some(line) = lines.next() {
         let line = line.trim();
-        if line.starts_with('#') || line.starts_with('[') {
+        if line.starts_with('[') {
+            break;
+        }
+        if line.starts_with('#') {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else { continue };
         let value = value.trim();
-        let value = if let Some(quote) = ["\"\"\"", "'''"].into_iter().find(|q| value.starts_with(q)) {
+        let value = if let Some(quote) = ["\"\"\"", "\'\'\'"].into_iter().find(|q| value.starts_with(q)) {
             let inner = &value[3..];
             match inner.find(quote) {
-                Some(end) => &inner[..end],
+                Some(end) => inner[..end].to_string(),
                 None => {
-                    in_triple = Some(quote);
-                    ""
+                    // Runs on to the line with the closing quotes.
+                    let mut out = inner.to_string();
+                    for more in lines.by_ref() {
+                        out.push('\n');
+                        match more.find(quote) {
+                            Some(end) => {
+                                out.push_str(&more[..end]);
+                                break;
+                            }
+                            None => out.push_str(more),
+                        }
+                    }
+                    out
                 }
             }
         } else if value.len() >= 2 && ((value.starts_with('"') && value.ends_with('"')) || (value.starts_with('\'') && value.ends_with('\''))) {
-            &value[1..value.len() - 1]
+            value[1..value.len() - 1].to_string()
         } else {
-            value.split(" #").next().unwrap_or(value).trim()
+            value.split(" #").next().unwrap_or(value).trim().to_string()
         };
+        let value = value.trim().to_string();
         match key.trim() {
-            "name" => manifest.name = value.to_string(),
-            "summary" => manifest.summary = value.to_string(),
-            "version" => manifest.version = value.to_string(),
+            "name" => manifest.name = value,
+            "summary" => manifest.summary = value,
+            "version" => manifest.version = value,
+            "description" => manifest.description = value,
+            "author" => manifest.author = value,
+            "url" => manifest.url = value,
+            "minimumNVDAVersion" => manifest.minimum_nvda = value,
+            "lastTestedNVDAVersion" => manifest.last_tested_nvda = value,
+            "changelog" => manifest.changelog = value,
             _ => {}
         }
     }
@@ -590,6 +613,49 @@ pub fn github_release(
     Ok(Some((release, asset, stale)))
 }
 
+/// `2024.1.0` (or `2024.1`) as the store writes versions: `{"major", "minor", "patch"}`.
+fn store_version(text: &str) -> Value {
+    let parts: Vec<u64> = text.trim().split('.').map_while(|p| p.trim().parse().ok()).collect();
+    if parts.is_empty() {
+        return Value::Null;
+    }
+    serde_json::json!({ "major": parts[0], "minor": parts.get(1).copied().unwrap_or(0), "patch": parts.get(2).copied().unwrap_or(0) })
+}
+
+/// A GitHub add-on's entry in the NVDA Add-on Store's form, so the launcher shows it as it shows
+/// a store add-on: its manifest's name, description, author, version and NVDA versions, the
+/// release's date and file, the repository's licence, and the manifest's changelog (else the
+/// release notes). Made by the catalog builder.
+pub fn github_entry_from(repo: &str, release: &blindcraft_core::release::Release, asset: &Asset, manifest: &Manifest, licence: Option<&str>) -> Value {
+    let text = |s: &str| if s.trim().is_empty() { Value::Null } else { Value::String(s.trim().to_string()) };
+    let version = if manifest.version.trim().is_empty() { release.tag.trim_start_matches('v').to_string() } else { manifest.version.clone() };
+    let submitted = chrono::DateTime::parse_from_rfc3339(&release.published_at).map(|t| t.timestamp_millis()).ok();
+    let changelog = if manifest.changelog.trim().is_empty() { release.notes.as_str() } else { manifest.changelog.as_str() };
+    serde_json::json!({
+        "addonId": text(&manifest.name),
+        "displayName": text(&manifest.summary),
+        "description": text(&manifest.description),
+        "publisher": text(&manifest.author),
+        "addonVersionName": version,
+        "addonVersionNumber": store_version(&version),
+        "minNVDAVersion": store_version(&manifest.minimum_nvda),
+        "lastTestedVersion": store_version(&manifest.last_tested_nvda),
+        "channel": "stable",
+        "homepage": text(&manifest.url),
+        "license": licence.map_or(Value::Null, text),
+        "sourceURL": format!("https://github.com/{repo}"),
+        "URL": asset.download_url,
+        "sha256": asset.sha256,
+        "changelog": text(changelog),
+        "submissionTime": submitted,
+    })
+}
+
+/// The catalog's Store-form entry for the GitHub add-on `repo` (see [`github_entry_from`]).
+pub fn github_entry(client: &crate::http::Client, repo: &str) -> Option<Value> {
+    client.catalog_extra(&format!("nvda-entry:{repo}")).and_then(|t| serde_json::from_str(&t).ok())
+}
+
 /// Puts the add-on in `bundle` into NVDA's `addons` folder (staged while NVDA runs) and writes
 /// its store record, or removes an earlier one when `record` is `None`.
 fn install_bundle(config_dir: &Path, bundle: &Path, manifest: &Manifest, record: Option<&Value>, nvda_running: bool) -> Result<When, AddonError> {
@@ -835,7 +901,10 @@ mod tests {
     #[test]
     fn reads_manifests() {
         let m = parse_manifest("\u{feff}name = clock\nsummary = \"Clock and calendar\"\ndescription = \"\"\"Two\nlines with version = 9\"\"\"\nversion = 2026.1 # comment\n[translations]\n");
-        assert_eq!(m, Manifest { name: "clock".into(), summary: "Clock and calendar".into(), version: "2026.1".into() });
+        assert_eq!(m.name, "clock");
+        assert_eq!(m.summary, "Clock and calendar");
+        assert_eq!(m.version, "2026.1");
+        assert_eq!(m.description, "Two\nlines with version = 9");
     }
 
     #[test]

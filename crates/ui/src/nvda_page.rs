@@ -72,6 +72,9 @@ enum Source {
         repo: String,
         /// The release's `.nvda-addon` file.
         asset: Option<Asset>,
+        /// Its entry in the NVDA Add-on Store's form, from the catalog: its manifest's name,
+        /// description, author and versions, so it is shown as a store add-on is.
+        entry: Option<Value>,
         /// Why it can't be installed, when it can't.
         problem: Option<String>,
     },
@@ -246,11 +249,19 @@ fn rows_of(list: &[Value], categories: &[Category]) -> Vec<Row> {
         .collect()
 }
 
-/// A GitHub add-on as a row, from what its latest release says.
-fn github_row(category: &str, listed: &blindcraft_core::catalog::ListedRepo, release: Result<Option<(blindcraft_core::release::Release, Option<Asset>, bool)>, String>) -> Row {
+/// A GitHub add-on as a row: as a store add-on is shown, from its Store-form `entry` in the
+/// catalog (its manifest), with its latest release's file.
+fn github_row(
+    category: &str,
+    listed: &blindcraft_core::catalog::ListedRepo,
+    release: Result<Option<(blindcraft_core::release::Release, Option<Asset>, bool)>, String>,
+    entry: Option<Value>,
+) -> Row {
     let repo = listed.repo.clone();
     let (owner, repo_name) = repo.split_once('/').unwrap_or(("", repo.as_str()));
-    let name = listed.name.clone().unwrap_or_else(|| repo_name.to_string());
+    let text = |key: &str| entry.as_ref().and_then(|e| e.get(key)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    // The name nvda.md gives it, else the add-on's own, else the repository's.
+    let name = listed.name.clone().or_else(|| text("displayName")).unwrap_or_else(|| repo_name.to_string());
     let (version, asset, problem) = match release {
         Ok(Some((release, asset, _))) => {
             let problem = asset.is_none().then(|| format!("The latest release, {}, has no .nvda-addon file.", release.tag));
@@ -260,13 +271,14 @@ fn github_row(category: &str, listed: &blindcraft_core::catalog::ListedRepo, rel
         Err(e) => (String::new(), None, Some(format!("Its latest release could not be read. {e}"))),
     };
     Row {
-        id: String::new(),
-        description: format!("From github.com/{repo}, not the NVDA Add-on Store."),
+        id: text("addonId").unwrap_or_default(),
+        description: text("description").map_or_else(|| format!("From github.com/{repo}, not the NVDA Add-on Store."), |d| short(&d)),
         name,
-        publisher: owner.to_string(),
-        version,
+        // An email address after the name ("Name <a@b.c>") is left out, as for store add-ons.
+        publisher: text("publisher").map_or_else(|| owner.to_string(), |p| p.split('<').next().unwrap_or_default().trim().to_string()),
+        version: text("addonVersionName").unwrap_or(version),
         category: category.to_string(),
-        source: Source::GitHub { repo, asset, problem },
+        source: Source::GitHub { repo, asset, entry, problem },
     }
 }
 
@@ -350,10 +362,10 @@ impl NvdaAddons {
         self.installed.iter().find(|a| a.id.eq_ignore_ascii_case(&id))
     }
 
-    fn entry(&self, row: &Row) -> Option<&Value> {
+    fn entry<'a>(&'a self, row: &'a Row) -> Option<&'a Value> {
         match row.source {
             Source::Store(i) => self.loaded.as_ref().and_then(|l| l.list.value.get(i)),
-            Source::GitHub { .. } => None,
+            Source::GitHub { ref entry, .. } => entry.as_ref(),
         }
     }
 
@@ -600,7 +612,7 @@ fn load(client: &Client, fresh: bool) -> Result<Loaded, String> {
                     e.to_string()
                 }),
             };
-            rows.push(github_row(&category.name, listed, release));
+            rows.push(github_row(&category.name, listed, release, nvda::github_entry(client, &listed.repo)));
         }
     }
     rows.sort_by_cached_key(|r| r.name.to_lowercase());
@@ -1794,12 +1806,19 @@ mod tests {
     #[test]
     fn github_add_ons_are_listed_installed_and_updated_by_their_repository() {
         let listed = ListedRepo { repo: "someone/agh-nvda".into(), name: Some("Audio Game Hub".into()) };
-        let row = github_row("Games", &listed, release("v1.2", true));
+        let row = github_row("Games", &listed, release("v1.2", true), None);
         assert_eq!((row.name.as_str(), row.version.as_str(), row.publisher.as_str()), ("Audio Game Hub", "v1.2", "someone"));
-        let no_file = github_row("Games", &ListedRepo { repo: "a/b".into(), name: None }, release("v3", false));
+        let no_file = github_row("Games", &ListedRepo { repo: "a/b".into(), name: None }, release("v3", false), None);
         assert!(matches!(&no_file.source, Source::GitHub { problem: Some(p), .. } if p.contains("no .nvda-addon")));
-        let failed = github_row("Games", &ListedRepo { repo: "a/c".into(), name: None }, Err("offline".into()));
+        let failed = github_row("Games", &ListedRepo { repo: "a/c".into(), name: None }, Err("offline".into()), None);
         assert!(matches!(&failed.source, Source::GitHub { problem: Some(p), .. } if p.contains("offline")));
+        // With the catalog's Store-form entry it reads as a store add-on does.
+        let store_form = serde_json::json!({ "addonId": "aghub", "displayName": "AGH", "description": "Plays audio games.", "publisher": "Someone <s@x.y>", "addonVersionName": "1.2.0" });
+        let full = github_row("Games", &ListedRepo { repo: "someone/agh-nvda".into(), name: None }, release("v1.2", true), Some(store_form));
+        assert_eq!(
+            (full.name.as_str(), full.description.as_str(), full.publisher.as_str(), full.version.as_str(), full.id.as_str()),
+            ("AGH", "Plays audio games.", "Someone", "1.2.0", "aghub")
+        );
 
         let mut page = page(vec![entry("clock", "Clock")], "## Games\n\nGames.\n\n- [Audio Game Hub](https://github.com/someone/agh-nvda)\n", vec![row.clone(), no_file]);
         page.category = "Games".into();
