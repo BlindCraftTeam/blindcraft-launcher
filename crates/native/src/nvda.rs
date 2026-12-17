@@ -270,13 +270,69 @@ pub fn parse_manifest(text: &str) -> Manifest {
 pub fn bundle_manifest(bundle: &Path) -> Result<Manifest, AddonError> {
     let bad = |e: String| AddonError(format!("{} isn't a usable NVDA add-on ({e}).", bundle.display()));
     let file = fs::File::open(bundle).map_err(|e| bad(e.to_string()))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| bad(e.to_string()))?;
-    let mut entry = archive.by_name("manifest.ini").map_err(|e| bad(e.to_string()))?;
+    archive_manifest(file).map_err(bad)
+}
+
+/// The `manifest.ini` inside the `.nvda-addon` file of `size` bytes at `url`, read in pieces
+/// (see [`crate::remote_zip`]): a few hundred kilobytes, however large the file is. Made for the
+/// catalog builder.
+pub fn remote_manifest(client: &crate::http::Client, url: &str, size: u64) -> Result<Manifest, AddonError> {
+    let bad = |e: String| AddonError(format!("{url} isn't a usable NVDA add-on ({e})."));
+    // github.com sends a download on to a short-lived address; ask it once, not for each piece.
+    let target = match client.redirect_target(url) {
+        Ok(Some(to)) => to,
+        Ok(None) => return Err(bad("not found".into())),
+        Err(_) => url.to_string(),
+    };
+    let file = crate::remote_zip::RangeFile::new(size, |start, end| client.fetch_range(&target, start, end).map_err(|e| e.to_string()));
+    archive_manifest(file).map_err(bad)
+}
+
+/// Downloads the whole `.nvda-addon` file at `url` (at most `max` bytes) into `dir`, works out
+/// its SHA-256 as it arrives, and reads its `manifest.ini`; the file is removed afterwards. For
+/// the catalog builder, when GitHub publishes no checksum for a file: the launcher then checks
+/// the file it downloads against this one.
+pub fn checksum_and_manifest(client: &crate::http::Client, url: &str, max: u64, dir: &Path) -> Result<(String, Manifest), AddonError> {
+    use sha2::{Digest, Sha256};
+    let bad = |e: String| AddonError(format!("{url} isn't a usable NVDA add-on ({e})."));
+    fs::create_dir_all(dir).map_err(|e| disk("make", dir, e))?;
+    let path = dir.join(format!("checksum-{}.nvda-addon", std::process::id()));
+    let result = (|| {
+        let response = client.files_agent().get(url).call().map_err(|e| e.to_string())?;
+        let mut reader = response.into_reader().take(max + 1);
+        let mut out = fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > max {
+                return Err(format!("larger than {max} bytes"));
+            }
+            hasher.update(&buf[..n]);
+            std::io::Write::write_all(&mut out, &buf[..n]).map_err(|e| e.to_string())?;
+        }
+        drop(out);
+        let sha = crate::util::hex(&hasher.finalize());
+        let manifest = archive_manifest(fs::File::open(&path).map_err(|e| e.to_string())?)?;
+        Ok((sha, manifest))
+    })();
+    let _ = fs::remove_file(&path);
+    result.map_err(bad)
+}
+
+fn archive_manifest(file: impl Read + std::io::Seek) -> Result<Manifest, String> {
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut entry = archive.by_name("manifest.ini").map_err(|e| e.to_string())?;
     let mut text = String::new();
-    entry.read_to_string(&mut text).map_err(|e| bad(e.to_string()))?;
+    entry.read_to_string(&mut text).map_err(|e| e.to_string())?;
     let manifest = parse_manifest(&text);
     if manifest.name.is_empty() {
-        return Err(bad("its manifest names no add-on".to_string()));
+        return Err("its manifest names no add-on".to_string());
     }
     Ok(manifest)
 }

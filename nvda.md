@@ -4,625 +4,1438 @@ This file sorts the add-ons in the NVDA Add-on Store into categories for BlindCr
 
 Each category is a heading that starts with two number signs, followed by a line that says what is in it. Under it, each add-on is a line that starts with a dash, then the add-on's ID in backticks, then its name. The ID is the add-on's `addonId` in the NVDA Add-on Store (https://github.com/nvaccess/addon-datastore); the description, version and download come from the store. Each add-on is in one category. Other lines, like this one, are skipped.
 
-An add-on that isn't in the NVDA Add-on Store is listed by its GitHub repository, on a line of its own under its category, for example `- https://github.com/owner/repo`. To show it under a name of your choosing, write the line as a link with that name, for example `- [My Add-on](https://github.com/owner/repo)`. The launcher installs the `.nvda-addon` file from the repository's latest release, checked against the SHA-256 GitHub publishes for it, and offers each newer release as an update.
+An add-on that isn't in the NVDA Add-on Store is listed by its GitHub repository, on a line of its own under its category, for example `- https://github.com/owner/repo`. To show it under a name of your choosing, write the line as a link with that name, for example `- [My Add-on](https://github.com/owner/repo)`. The launcher installs the `.nvda-addon` file from the repository's latest release, checked against the SHA-256 GitHub publishes for it (for an older file GitHub has none for, the one the launcher's catalog works out from the file), and offers each newer release as an update.
 
-Sorted from the store's list for NVDA 2026.3.3, stable channel, on 2026-12-15: 500 add-ons.
+Sorted on 2026-12-17 from a list by Zach, checked against the NVDA Add-on Store and GitHub: 627 add-ons from the store and 675 from GitHub.
 
-## AI, OCR and Image Description
+## Accessibility Testing
 
-AI assistants and chat, describing images and the screen, and reading text from images and video.
+Checking apps and web pages for accessibility: element details, contrast, checklists and reports.
 
+- `axygenChecklist` Axygen Checklist
+- `contrast-checker-nvda` Color Contrast Checker for NVDA
+- `detailedElementInfo` Detailed Element Info
+- https://github.com/amirsol81/html-Element-Inspector
+- https://github.com/appricodes/nvda-issue-reporter
+- `nvdaDevTestToolbox` NVDA Dev & Test Toolbox
+- https://github.com/hxebolax/virtualBrailleDisplay
+- https://github.com/sarperarikan/wcag-analyst-nvda-addon
+
+## AI Assistants
+
+Chatting with AI models, and AI help with writing, summaries and questions.
+
+- https://github.com/westbrookc16/simpleChatGPT
+- https://github.com/willbilec/agent-accessibility
 - `AIAssistant` AI assistant
-- `AIContentDescriber` AI Content Describer
-- `emailComposer` AI Email Composer Pro
+- https://github.com/haitun001/AIBox
+- `AIChatbot` AI chatbot
+- https://github.com/techvisionaryteam/ai-image-generator-nvda-addon
 - `OpenAI` AI-Hub
+- `AISummarizer` AISummarizer
+- https://github.com/Risaly-Noroki-Dev-Club/AME-Desktop-NG
+- https://github.com/shea786/nvda-ask-ai
+- `nvdaChatGPT` Ask ChatGPT
 - `askOpenRouter` Ask OpenRouter
-- `audioScreen` AudioScreen
-- `CaptionLocal` caption image useing local AI models
+- `atl_productivity_suite` ATL Productivity Suite
+- https://github.com/ferisofa203-rgb/ChatAi-NVDA
 - `codexStatusAnnouncer` ChatGPT Desktop Access for NVDA
-- `claudeUsage` Claude Usage for NVDA
+- https://github.com/ogomez92/claudeNVDA
+- https://github.com/Eyalson/claude-desktop-access
 - `computerUse` Computer Use
-- `drishya` Drishya — image descriptions
-- `faceGuideModern` FaceGuide-Modern
-- `hardSubReader` HardSub Reader
+- https://github.com/RafaelFernandesBR/NvdaElizIA
+- https://github.com/blind-tech-nexus/gemini-live-nvda-addon
+- `GemVDA` GemVDA (Google Gemini AI NVDA)
+- https://github.com/jasonpython50/aiassistant
 - `LIMA` LIMA AI
-- `LION` LION
+- https://github.com/Fuzatifan/nvda-manus-assistant
 - `myAssistant` My assistant
-- `nao` Nao
 - `NativeSpeechGeneration` Native Speech Generation
-- `norlayLinkChecker` Norlay Link Checker
-- `nvdaMcp` NVDA MCP
+- https://github.com/oplosy/nvda-ai-copilot
 - `NVDAIAs` NVDAIAs - Chat with ChatGPT, Gemini and Claude
-- `paddleOcr` Paddle OCR
+- https://github.com/mpquemel/nvoice
+- https://github.com/riadassoum/OfflineAI
+- https://github.com/sarperarikan/nvda-ollama-translator
+- https://github.com/aefren/ProofAI
 - `sarvamAI` Sarvam AI assistant
 - `slashMenus` Slash Menus
-- `suno` Suno AI Prompt Oluşturucu
+- https://github.com/zameersts/SmartLingo
 - `suno_ai` Suno AI Voice Assistant
-- `tesseractOCR` TesseractOCR: An OCR add-on
-- `visAware` Vis Aware
 - `VisionAssistant` Vision Assistant Pro
-- `visionMate` VisionMate
-- `vm_auto_maition` VM Auto Maition
-- `xyOCR` Xinyi OCR
 
-## Audio Devices and Volume
+## Audio, Video and Music
 
-Choosing speakers and microphones, and the volume of Windows, NVDA and each program.
+Players, radio, YouTube, downloaders, audio and video editors, music making, and sound devices and volume.
 
+- `AbsoluteYoutube` AbsoluteYoutube
+- https://github.com/Mahfud-PG/access-tv
 - `accessibleBluetoothAudioReceiver` Accessible Bluetooth Audio Receiver
+- `AccessifyPlay` Accessify Play
+- https://github.com/anmi2004/Aetheris
+- `AMRadio` AMRadio
+- `appleMusicSuggestLess` Apple Music
 - `appVolumeConsole` Application Volume Console
+- https://github.com/cary-rowen/AudioControl
+- https://github.com/gexgd0419/AudioDuckingEnabler
+- https://github.com/daliana907/audioEqualizer
+- `audioExtractor` Audio Extractor
+- https://github.com/gexgd0419/NVDAAudioLogger
 - `audioManager` Audio Manager
 - `audioSwitcher` Audio Switcher
+- https://github.com/addonWorkshop/audioTimer
 - `AudioToggles` Audio Toggles
+- `AVC` Audio Video Converter
+- https://github.com/karolasty83/czytelnia
+- `audiocinemateca` Audiocinemateca para NVDA
+- https://github.com/Lo-lo78/NVDA-Audio-Processor
+- `BasicYoutubeDownloader` Basic Youtube Downloader
+- `BluetoothAudioActive` Bluetooth Audio Active
 - `bluetoothKeepAwake` Bluetooth Keep Awake
+- `bluetoothaudio` BluetoothAudio
+- `cedar` Cedar
+- `textToAudioConverter` Conversor de Texto em Áudio
+- https://github.com/dnz3d4c/potplayerNVDAAddon
+- https://github.com/ShaunPreece/Dial
+- https://github.com/razvan-raftul/Distors-REAPER
+- `EasySoundRecorder` Easy Sound Recorder
+- `engelsiz_nota` Engelsiz Nota
 - `enhanceAudioManager` Enhance Audio Manager
 - `enhancedDuck` Enhanced Duck
+- `extendedWinamp` Extended Winamp
+- https://github.com/gera-ar/ffTools
+- `freeAudio` freeAudio: Radio and more
+- https://github.com/GaryMp/freeradio
+- `goldwave` GoldWave
+- `hamCalls` Ham Calls
+- `HeadlessPlayer` Headless Media Player
+- https://github.com/davidacm/NVDA-HeadphoneFinder
+- `HighSpeedDownloader` High Speed Downloader: Fast & Accessible Video and Audio Downloader
+- `indirTube` indirTube: High Speed Video and Audio Downloader
+- https://github.com/dev-vignesh3/jam-with-nvda
+- https://github.com/fcnjd/nvda-karaoke
+- `KoruzBiz_Murcr` Koruz.biz MurCr – Audio & Video Trimming, Adding Transitions / Audio / Subtitles
+- `KoruzBiz_MurText` Koruz.biz MurText mp3/mp4 convert to TXT, SRT, VTT
+- `Listen` Listen
+- https://github.com/AbdullahMohammad96/mandateOfHeavenSubtitlesReader
+- `maqamKeyboard` Maqamusic
+- `mediaConverter` Media Converter
+- https://github.com/marcomolinaleija/addon-MLRecorder
+- https://github.com/hxebolax/zRadioModern
+- `musicLyricFinder` Music & Lyrics Finder
+- https://github.com/Blindtechagent/musicalKeyboard
+- https://github.com/komilblindev/mvsep_minus
+- https://github.com/oasis1701/neural-dsp-plugins-accessibility
+- https://github.com/razvan-raftul/Subtitrari-NVDA
+- https://github.com/anujj87/NVDAEqualizer
+- `NVDARecorder` NVDA recorder
+- `nvTube` NVTube: Lightning Fast YouTube Search
+- `obsAccessPlus` OBS Access Plus
+- https://github.com/PawsTogetherGaming/Obs-accessibility
+- https://github.com/gera-ar/OBS-Studio
+- `odtwarzaczeksplorer` Odtwarzacz Eksplorer
 - `audioVolumeControl` Per-Application Volume Control
+- `professionalMediaDownloader` Professional Media Downloader
+- `quickYoutubeDownloader` Quick Youtube Downloader
+- https://github.com/nvda-ru/QuickRecording
+- https://github.com/ABuffEr/radioBoss
+- `referenceToneTuner` Reference Tone Tuner
+- https://github.com/razvan-raftul/Sunet-la-distanta
+- https://github.com/mohamedyousef22RB/RoadbirdAudioTools
+- https://github.com/michaldziwisz/sara
 - `selectorSalidaAudioNVDA` Selector de salida de audio por aplicación
-- `unmute` Unmute Windows audio
+- https://github.com/Fouadddiv/bluetoothAudioByFouadSilent
+- `simpleMediaPlayer` Simple Media Player
+- https://github.com/jage9/Sonos-Redux
+- `soundmanager` Sound Manager
+- `soundSplitter` Sound Splitter
+- `soundtub` SoundTub - download acessível de áudio e vídeo
+- `soundWave` soundWave: Faster-than-realtime text-to-audio renderer
+- https://github.com/brlkid/Spotify-Communicator-for-NVDA
+- `SpotifyNVDA` SpotifyNVDA - Listen to Spotify with NVDA
+- `stationPlaylist` StationPlaylist
+- https://github.com/willbilec/steelSeries-headset-control
+- `StudioRecorder` Studio Recorder
+- `subtitle_reader` Subtitle reader
+- `suno` Suno AI Prompt Oluşturucu
+- https://github.com/taljazz/SwarmAccess
+- `TikTokLiveReader` TikTok Live Reader
+- `tiktokDownloader` TikTok Video Downloader
+- https://github.com/razvan-raftul/Timp-REAPER
+- `universalTuner` Universal Tuner for NVDA
+- https://github.com/chaichaimee/uTubeDownload
+- https://github.com/chaichaimee/uTubeMiniDL
+- `ytdlpDownloader` Video and Audio Downloader
+- https://github.com/uzunfikret71-arch/nvda-ytdlp-downloader
+- `videoMaker` Video Maker
+- `vintageAudioCDPlayer` Vintage Audio CD Player
+- `VLC` VLC Media Player
+- https://github.com/onyx-and-iris/nvda-addon-voicemeeter
 - `volumeAdjustment` Volume Adjustment
+- https://github.com/addonFactory/volumeManager
 - `VolumePower` VolumePower
+- `whiteNoise` whiteNoise
+- https://github.com/ykhandoo108/WinampAccess
+- https://github.com/Pates2004/xmplay-nvda-addon
+- `yaMusicHelper` YaMusic Helper
+- https://github.com/weliveiracruz/YouTubeDownloaderNVDA
+- `YoutubeAccessPro` YouTube Access Pro
+- `YoutubeChatClientForNVDA` Youtube Canlı Yayın Sohbet İstemcisi
+- https://github.com/ibrahim-s/youtubeDownloadHelper
+- https://github.com/millifeka-sketch/youtubeDownloader
+- https://github.com/erray007/youtube_mp3_indirici_pro
+- https://github.com/JoaoDEVWHADS/nvda-youtube-music-player
+- `youtubeDownloader` YouTube Video Downloader
+- https://github.com/gera-ar/YoutubeChannelManager
+- https://github.com/DalisonCPU/YoutubePlay
+- `YoutubePlus` YouTubePlus
+- `YTVideoDownloader` YTVideoDownloader
+- `zaraaxess` Zara Access by L-R Productions
+- https://github.com/hxebolax/zPod-para-NVDA
+- https://github.com/hxebolax/zRadio
 
 ## Braille
 
 Braille displays, braille input and braille output.
 
+- https://github.com/hurthuang/6d-IME
+- https://github.com/albzan/attribra
+- https://github.com/alireza1385mamani/autoBraille
+- https://github.com/BAUM-Engineering/VarioPro_NVDA_driver
 - `brailleCellIgnorer` Braille Cell Ignorer
+- https://github.com/travisroth/brailleChart
 - `brailleEssentials` Braille Essentials
+- https://github.com/hurthuang/NVDA-brailleExport
 - `BrailleExtender` Braille Extender
+- https://github.com/mhhsei/brlReader
+- https://github.com/hurthuang/NVDA-brailleTableSwitcher
+- https://github.com/millifeka-sketch/brailleVoyager
+- https://github.com/school510587/BrlIMEHelper
+- https://github.com/travisroth/BrlMultiline
+- https://github.com/keyang556/CJKBrailleEnhancements
+- `CJKEnhancedUI` CJK Enhanced User Interface
+- https://github.com/tsengwoody/CustomLouisTables
 - `dotPad` Dot Pad
+- `duxburyinfo` DuxburyInfo: page/line/column announcer
+- https://github.com/nvda-es/experimentalBrailleTables
+- https://github.com/seeing-hands/haitian-creole-braille
+- https://github.com/hxebolax/hexapunto
+- https://github.com/hermis501/brailliantBI20X
+- https://github.com/hurthuang/metecBD-nvda-addon
+- https://github.com/school510587/MetecBD-driver
+- https://github.com/cary-rowen/NV-Braille2Speech
 - `pcKbBrl` PC Keyboard Braille Input
-- `perky` Perky Duck
 - `qbrailleXLWinUSB` QBraille XL / Braille EDGE 點字顯示器驅動程式
-- `TransIPA` Reporting the International Phonetic Alphabet in Braille
+- https://github.com/LeonarddeR/rustyBraille
+- https://github.com/manhcuong0312/SMB
+- https://github.com/school510587/BPDA-driver
+- https://github.com/accessolutions/seikamini-nvda
 - `ShiKuangBrailleTranslate` ShiKuang Braille Translate 师旷中文盲文翻译：点显器输出（国家通用、双拼、表意盲文，BWordX 引擎）
 - `showSelectionWhenBrailleTetheredToReview` Show selection when braille is tethered to review
+- https://github.com/zh-yx/StarBrailleForNVDA
 - `unicodeBrailleInput` Unicode Braille Input
+- https://github.com/actlaboratory/USB-D
 - `wenxingBraille` Wenxing Braille Display
 
-## Chat, Email and Meetings
+## Clipboard and Text Tools
 
-Discord, WhatsApp, Telegram, Outlook, Thunderbird, Zoom and other ways to talk to people.
+Clipboard managers, text snippets and expansion, special characters and text tools.
 
-- `accessibleDiscord` Accessible Discord
-- `discordMessageHotkeys` Discord Message Hotkeys
-- `engelsiz_mail` Engelsiz Mail
-- `lineMR` LINE MR (Line Mai Roo) - LINE for Windows accessibility
-- `messageSweeper` Message Sweeper - Clean Slack & Teams messages for NVDA
-- `messengerAccess` messengerAccess
-- `outlookExtended` Outlook Extended
-- `QQEnhancement` PC QQ Enhancement
-- `WeChatEnhancement` PC WeChat Enhancement
-- `thunderbirdPlusG5` Thunderbird+ G5.1 (TB >= 140)
-- `TikTokLiveReader` TikTok Live Reader
-- `UnigramCacheCleaner` UnigramCacheCleaner
-- `unigramPlus` UnigramPlus
-- `WhatsAppCacheCleaner` WhatsApp Cache Cleaner
-- `whatsappWebPlusCompanion` WhatsApp Companion
-- `whatsappDesktopAccess` WhatsApp Desktop Access
-- `whatsAppNG` WhatsApp Desktop accessibility enhancements
-- `whatsAppEnhancer` WhatsApp Desktop Enhancer
-- `zoomEnhancements` Zoom Enhancements
-
-## Dictation and Voice Control
-
-Typing and running commands by voice.
-
-- `aivoicedictation` AI voice dictation
-- `polskieDyktowanie` Polish Dictation
-- `typelessAccess` Typeless Access
-- `VIVOVoiceInput` VIVO Voice Input
-- `voiceCommands` Voice Commands
-- `voiceInput` Voice Input
-- `wisprFlow` Wispr Flow for NVDA
-
-## Everyday Tools
-
-Calculators, notes, contacts, converters and other handy tools.
-
-- `TwoFactorAuthenticator` 2Factor Authenticator
-- `AMRadio` AMRadio
-- `atl_productivity_suite` ATL Productivity Suite
-- `BMI` Calculate your BMI
-- `myCalculator` Calculator
-- `cloudUploader` Cloud Uploader
-- `contactsManager` Contacts Manager for NVDA
-- `conversorDivisas` Currency converter
-- `CurrencyConverter` Currency converter
-- `diario` Diary for NVDA
-- `hamCalls` Ham Calls
-- `igaging-caliper` igaging-caliper
-- `invisinote` invisinote
-- `kurum_rehberi` Kurum Rehberi
-- `macroStudio` Macro Studio
-- `chiensGuides` Mon chien-guide NVDA
-- `NotasWorkflowNVDA` Notas Workflow NVDA - Notes in status lanes
-- `nvdaMacroManager` NVDA Macro Manager
-- `QuickResearch` Quick Research
-- `SimpleCalculator` Simple calculator
-- `SmartHomeControl` Smart Home Control
-- `tabelaBrasileirao` Tabela do Brasileirão
-- `telephoneOperator` Telephone Operator
+- `accentManager` Accent Manager
+- https://github.com/nvda-ru/AppendText
+- https://github.com/nvda-ru/AutoBeepClipBoard
+- `Autoclip` Autoclip, automatically speak clipboard content when it changes
+- `ClearClipboard` Clear Clipboard
+- `clipContentsDesigner` Clip Contents Designer
+- https://github.com/Computer-access/ClipLibrary
+- `clipManager` Clip manager
+- `clipSaver` Clip Saver
+- `clipboardAnnouncer` Clipboard Announcer
+- `ClipboardContentEditor` Clipboard Content Editor
+- https://github.com/michaelsss16/ClibBoardEditor
+- `clipboardEnhancement` Clipboard Enhancement
+- https://github.com/ahmed-f-elaswar/clipboardHistory
+- https://github.com/muhammedmusthafarvedappal/Clipboard-nvda
+- https://github.com/brunowelber/processadorClipboardAI
+- https://github.com/thoughtfulmind78/Thoughtfulmind-s-NVDA-Addon
+- https://github.com/trypsynth/cliptools
+- `ClipHistory` ClipboardHistory
+- `ClipMaster` ClipMaster - Enhanced Clipboard Management for NVDA
+- `clipspeak` Clipspeak
+- https://github.com/marehman0003-netizen/Bridge-tech-addon-store-
+- https://github.com/Dennisl123/copyURL
+- `wordCount` Count elements of the selected text
+- `contador` counter
+- `emojiMenu` Emoji menu
+- https://github.com/hxebolax/emoticonosAvanzados
+- `emoticons` Emoticons
+- `enDashBash` En Dash Bash
+- `EnhancedClipboardReading` Enhanced Clipboard Reading
+- `EnhancedFindDialog` Enhanced find dialog for NVDA
+- `enhanced_symbol_cycler` Enhanced Symbol Cycler
+- https://github.com/ibrahim-s/enhancedFakeClipboard
+- https://github.com/nvda-ru/EnteringQuotationMarks
+- `FindManager` FindManager
+- `KeyboardShortcutsAutocompletePro` Keyboard Shortcut Autocomplete Professional
+- `numberProcessing` Number Processing
+- `nvdaClipboard` NVDA Clipboard
+- https://github.com/R1BQE/Text_Fixer
+- `placeMarkers` Place markers
+- https://github.com/teknologvolkanozdemir/nvda-hazir-cevap
+- `quickReply` quickReply (Hazır Cevap)
+- `REGEXPlusPlus` REGEX++
+- `frequentText` Regists blocks of text frequently used
+- `reviewCursorCopier` Review Cursor Copier
+- `reviewCursorFind` Review Cursor Find
+- `ShowClipboard` Show Clipboard Content
+- `simpleCopy` simpleCopy
+- `specialCharacter` specialCharacter
+- https://github.com/master-dharesh/SuperClipboard
+- `symbolCompressor` Symbol and Emoji Compressor
+- https://github.com/peterrc87/TCA_Portapapeles
+- https://github.com/s-toolkit/text-encriptor-and-decriptor
+- `textInformation` text information
+- `textnormalizer` text normalizer
+- `snippetsForNVDA` Text snippet handling features for NVDA
 - `textDrop` TextDrop
-- `typingCoachAT` Typing Coach: speed, accuracy and typing-test practice
-- `virtualNotesForNVDA` Virtual Notes For NVDA (creates virtual notes to be read by NVDA)
-- `stickyNotes` Virtual Sticky Notes
+- https://github.com/nrundek/textinfo
+- https://github.com/sukiletxe/nvda-unicode-ascii
+- https://github.com/tspivey/virtualCopy
+- https://github.com/MorningStarhub6/virtualTyper
+- https://github.com/hxebolax/zEmoticonos
+- https://github.com/ruifontes/zPortapapeles
+
+## Developer Tools
+
+Code editors, consoles and terminals, and tools for building and debugging NVDA add-ons.
+
+- `AccessibleTerminalViewer` AccessibleTerminalViewer
+- https://github.com/ABuffEr/acLog
+- https://github.com/blindsoftlgtm/NVDAAddOnStudio
+- `androidStudio` Android Studio Enhancements
+- `claudeUsage` Claude Usage for NVDA
+- `cleanTerminalOutput` Clean Terminal Output
+- `cliHelper` CLI Helper
+- `CMDReader` CMDReader
+- https://github.com/InfiArtt/code-compass
+- `commandHelper` Command Helper
+- https://github.com/derekriemer/consoleTimer
+- `consoleToolkit` Console Toolkit
+- https://github.com/XLTechie/devHelper
+- https://github.com/addonWorkshop/devBox
+- `devStatusPanel` Developer Status Panel
+- https://github.com/ajborka/nvda_developer_toolkit
+- `eclipseEnhance` Eclipse Enhance
+- `enhancedAnnotations` Enhanced Annotations
+- https://github.com/javidominguez/NVDA-logViewer
+- `evtTracker` Event Tracker
+- https://github.com/NVDATH/Github-Stat-Monitor
+- https://github.com/chaichaimee/GithubTracker
+- `gitlabManager` GitLab Manager
+- `ignoreBlanksIndentationReporting` Ignore blanks Indentation Reporting
+- https://github.com/ironcross32/inform_seven_access
+- `IntelliJImproved` IntelliJ Improved
+- https://github.com/christopherpross/Rider-Improved
+- https://github.com/ctoth/jumpToError
+- https://github.com/serrebidev/logCollector
+- `logViewer` logViewer
+- `Mozilla` Mozilla Apps Enhancements
+- https://github.com/FrancoisLB/nvda_addon_npp_python_cpp
+- https://github.com/cary-rowen/nvdaCli
+- https://github.com/accessifix/nvda-for-eclipse
+- https://github.com/jglwiz/nvda-http-bridge
+- `github` NVDA Integration for GitHub
+- https://github.com/JosielSantos/nvda-json
+- `nvLogs` NVDA Log Viewer
+- `nvdaMcp` NVDA MCP
+- https://github.com/adil-adysh/nvda-mcp-bridge
+- https://github.com/accessifix/nvda-for-vs-code
+- `OpenCmdHere` Open Command Prompt here as Administrator
+- https://github.com/dave090679/scriptmanager
+- `ShortcutLaunch` ShortcutLaunch
+- https://github.com/prut-h7/NVDA_Speech_Broadcaster
+- `termAssist` TermAssist — terminal assistant
+- `terminalAccess` Terminal Access for NVDA
+- https://github.com/helmsaccess/terminal-copy
+- https://github.com/islambenmebarekdz-collab/NVDA-TerminalMenuNav
+- `terminalViewNVDA` Terminal View
+- https://github.com/pitermach/toggle-logging-level
+- `consoleLog` Viewer for Windows consoles
+- `Vscode-line-numbers` Vscode-line-numbers
+- `winFormsNet48Fixes` WinForms .NET 4.8 Fixes
+- `winFormsDesignerAccessibilizer` WinForms Designer Accessibilizer
+- https://github.com/alexoloopios/WxEnhancements
 
 ## Faith and Religion
 
-Bibles, prayer times and devotions.
+Bibles, prayer times, religious calendars and devotions.
 
 - `biblia-acessivel` Accessible Bible Blind
-- `alzaker` alzaker
 - `awqati` Awqati: prayer times, calendars, weather, astronomical information and time tools.
 - `bible` Bible
+- https://github.com/carcheco/BibleAddon
 - `devolt_catholic` devoult_catholic
+- `hijriDate` hijri date
+- https://github.com/AbdulmajeedAlmarzoqi/hijriDate
+- https://github.com/ibrahim-ashraf/hijri-dar-alifta-eg-nvda
+- https://github.com/prince18d/idate
 - `IslamicPedia` Islamic Pedia
 - `muslimku` Muslimku
+- https://github.com/Abdelrahmanatta22/NoorQuran.nvda-addon
 - `Open_Bible` Open Bible
 - `prayerTimes` prayer times
+- https://github.com/nooreeqalb-hub/quran-reader-nvda
+- https://github.com/ibrahim-s/salaatTime
 
 ## Games
 
 Games, game controllers and help with games.
 
+- https://github.com/Equal-Entry/A11yVR-official
+- https://github.com/hxebolax/ajedrezNVDA
+- `blindGame` Blind Game
+- https://github.com/Matius1024/brok-polski
 - `chessStudy` Chess Study
+- https://github.com/blindpandas/chessmart
 - `controllerShutup` Controller Shutup
+- https://github.com/dnz3d4c/d4_enhancer
+- https://github.com/blindgoofball/diablo-iv-speech-filter
+- https://github.com/farid5006/thaqqaf-nafsak
+- https://github.com/anderson-severo/Farkle-NVDA
 - `fenReader` fenCodeReader
+- https://github.com/eyupensarr3458-stack/forza-motorsport-speedometer
 - `game_mode` Game Mode
-- `GamepadSupport` Gamepad Support
 - `HearthstoneCardLookup` Hearthstone Card Lookup
+- `ifInterpreters` IF Interpreters
 - `LWNVDA` Lone Wolf support App Module
+- https://github.com/MiguelBarrazaAr/NVDA-MgDados
 - `miAjedrezAccesible` MiAjedrezAccesible
 - `miCrucigramaAccesible` MiCrucigramaAccesible
+- https://github.com/cartertemm/mistworld-autoprofession
 - `miSudokuAccesible` MiSudokuAccesible
+- https://github.com/AhmedSamyOfficial/nvda-addons
+- https://github.com/Nornageste-mh/SisterOtherParanoiaForNVDA
+- https://github.com/jawhien/swamp
+- https://github.com/mama-eva/USF4Reader
+- https://github.com/jhonata192/warframeAccessibility
+- https://github.com/InfiArtt/wild-encounters-nvda
 
-## Languages, Dictionaries and Translation
+## Image Description and OCR
+
+Describing images, video and the screen, and reading text from pictures.
+
+- https://github.com/tadeujrtec/AccessCription
+- https://github.com/elangovan2014/Captcha-Solver-NVDA-Addon
+- `AIContentDescriber` AI Content Describer
+- `audioScreen` AudioScreen
+- https://github.com/larry801/auto_ocr
+- https://github.com/seros66/Captcha-Reader
+- `CaptionLocal` caption image useing local AI models
+- https://github.com/ctoth/cloudOCR
+- `cloudUploader` Cloud Uploader
+- https://github.com/alekssamos/cloudvision
+- https://github.com/AccessLint/image-describer-nvda
+- https://github.com/tianzeshi-study/CaptionClient
+- `drishya` Drishya — image descriptions
+- https://github.com/Zikriyo999/gemini-sharh
+- https://github.com/ontaptom/insightaidbridge-nvda
+- `LION` LION
+- https://github.com/vortex1024/LION
+- https://github.com/behofer/luma-nvda
+- `nao` Nao
+- https://github.com/lukaszgo1/nvda-ocr
+- https://github.com/svarik-hq/ocr-copilot
+- https://github.com/larry801/online_ocr
+- `paddleOcr` Paddle OCR
+- https://github.com/jasonpython50/pipiq-vision-assist
+- https://github.com/devinprater/private-eye
+- https://github.com/xiaoshunxing/rapidocr-nvda
+- `RayoAI_connector_for_NVDA` RayoAI connector for NVDA
+- https://github.com/JoaoDEVWHADS/nvda-smart-captcha-solver
+- `tesseractOCR` TesseractOCR: An OCR add-on
+- https://github.com/chaichaimee/ThaiOCRPerfectMaker
+- https://github.com/Kai-0624/Subtitle-OCR
+- `virtualRevision` Virtual Review
+- `visAware` Vis Aware
+- `visionAccess` Vision Access
+- `visionAccessExcel` VisionAccess Excel Enhancements
+- `visionMate` VisionMate
+- `xyOCR` Xinyi OCR
+- https://github.com/cmillsap/XPoseImageCaptioner
+- `youtubeCaptionReader` YouTube Caption Reader
+
+## Keyboard, Mouse and Navigation
+
+Moving around windows, tables, text and objects, keyboard commands, and using the mouse from the keyboard.
+
+- `tussimulatoru` Advanced Key Simulator
+- https://github.com/nvda-es/advancedTouchSupport
+- https://github.com/zaorion/caretPassedText
+- `charInfo` Character information
+- https://github.com/tspivey/classicSelection
+- `columnsReview` Columns Review
+- `commandRunner` Command runner for NVDA input gesture dialog
+- `content_priority_reading` Content priority reading
+- `cursorLocator` Cursor Locator
+- https://github.com/Lo-lo78/NVDA-Custom-Actions
+- `CustomAppModulesMapper` Custom App Modules Mapper
+- `CustomLabels` Custom Labels
+- https://github.com/trypsynth/capblocker
+- https://github.com/javidominguez/DragAndDrop
+- `DragHelper` DragHelper
+- `easyTableNavigator` Easy Table Navigator
+- `easyNavigation` easyNavigation
+- https://github.com/ibrahim-s/navigateTheNumpadWay
+- `enhancedObjectNavigation` Enhanced Object Navigation
+- `enhancedTouchGestures` Enhanced Touch Gestures
+- https://github.com/lpintes/EurekaA4Emulator
+- https://github.com/nvdajp/focusHighlight
+- `GamepadSupport` Gamepad Support
+- https://github.com/ashu-choudhury/gaming-controller-access
+- `gestureDuplicate` gestureDuplicate
+- `goldenCursor` Golden Cursor
+- https://github.com/kranid/Idea-Word-Separators
+- `igaging-caliper` igaging-caliper
+- `IndentNav` IndentNav
+- `inputLock` Input lock
+- https://github.com/doubletaponair/NVDAItemChooser
+- `itemOrderAnnouncer` Item Order Announcer
+- `jawsFareImleci` JAWS Mouse Cursor
+- https://github.com/BlindSoldier52/keyPresser
+- `keyRemapper` Key Remapper
+- https://github.com/willbilec/keychron-launcher-mapper
+- https://github.com/Pates2004/keys-locker-nvda-addon
+- https://github.com/jacob-kruger-work/nvda_keystroke_queueing
+- `lastItemAnnouncer` Last Item Announcer
+- `layeredCommands` Layered Commands
+- `macroStudio` Macro Studio
+- `mouseEnhancement` Mouse Enhancement
+- `mouseWheelScrolling` Mouse wheel scrolling
+- `multiFocus` MultiFocus - Multiple Cursors & Focus Manager for NVDA
+- https://github.com/slohmaier/NaturalTwoFingerScrolling
+- https://github.com/ionutsava674/nvda-previousLetterNav
+- https://github.com/InfiArtt/numlock-shift
+- https://github.com/nvdaes/numLockManager
+- `numpadNavMode` Numpad Nav Mode
+- `nvdaMacroManager` NVDA Macro Manager
+- https://github.com/m1maker/NVDAControlEx
+- https://github.com/InfiArtt/nyk-daemon82-nvda
+- `objWatcher` obj Watcher
+- `objPad` ObjPad
+- https://github.com/tspivey/partialLines
+- `personalGestureManager` Personal Gesture Manager
+- https://github.com/SSugumar2/PreciseScroller
+- `quickUISearch` Quick UI Search
+- `remapApplicationsKey` Remap Applications key
+- https://github.com/hxebolax/RemapKeyAplication-para-NVDA
+- https://github.com/bhargav-vision-aid/VA-HFI2026-Team2
+- `reportOnce` Report object position only once
+- https://github.com/RyanMcCleary/route-to-mouse
+- `screenWrapping` screen wrapping for nvda
+- https://github.com/kenny7968/SearchKeywordsByCommands
+- `SentenceNav` SentenceNav
+- `showContextMenu` Show Context Menu
+- `Sight-Free-Talon` Sight-Free-Talon
+- https://github.com/Johny45-open/Smart-labeler-pro-NVDA
+- `smartSpeakKeys` Smart Speak Keys Filter
+- `stickyNVDAKey` Sticky NVDA Key
+- `tabloGezimi` Table Navigation
+- https://github.com/joshknnd1982/toggleX
+- https://github.com/dave090679/trackbar_routing
+- https://github.com/sulemananwar268/Typing-SFX
+- `universalFocusTracker` Universal focus tracker
+- `virtualKeyboard` virtual keyboard
+- `voiceCommands` Voice Commands
+- `wordNav` WordNav
+- `xPand` xPand
+
+## Languages, Translation and Dictionaries
 
 Translators, dictionaries, language learning and support for particular languages and scripts.
 
 - `AbsoluteTranslate` AbsoluteTranslate
 - `accessibleKBBI` Accessible KBBI - Indonesian Dictionary Search
-- `ipaPhoneticSymbols` Accessible Phonetics
+- `TranslateAdvanced` Advanced Translator
+- https://github.com/wmietek8/TranslateAdvanced
+- `AITranslater` AI translater
+- https://github.com/ibrahim-h/dictionariesAlmaany
+- https://github.com/ibrahim-s/almaanyEnglishDictionaries
+- `baiduTranslation` Baidu Translation
+- https://github.com/heath-toby/brailleLanguageSwitcher
+- https://github.com/omnya-tech/chatTranslator
+- https://github.com/hurthuang/zhDict
 - `ime_expressive` Chinese input method support for NVDA
 - `zhcnViDict` Chinese-Vietnamese Gamers' Dictionary
-- `CJKEnhancedUI` CJK Enhanced User Interface
+- https://github.com/ibrahim-h/contextualTranslator
 - `derDieDasPlusVerben` Der Die Das Plus Deutsche Verben
-- `dictionaries` Dictionaries
+- https://github.com/actlaboratory/DFN
+- `dialingo` Dialingo
+- https://github.com/hurthuang/NVDA-DictSwitcher
+- https://github.com/ofJiajun/dictor
+- https://github.com/antramcs/DLEChecker
+- https://github.com/JasperLee-Lab/enhanced-weasel-jidian
+- `hangulBlockSplitter` Hangul Block Splitter
+- https://github.com/jawhien/inputLanguageSwitcher
 - `instantTranslate` Instant Translate
+- https://github.com/klmlt2008khang-hash/khgoogleTranslate
+- https://github.com/JangChangHwan/koreanhelper
+- https://github.com/JangChangHwan/KoreanSpellChecker
+- https://github.com/abdel792/leDictionnaire
 - `LinguaPal` LinguaPal
-- `MW-word-lexicon` MW-word-lexicon
-- `nepaliReader` Nepali Reader - Preeti, Kruti Dev and Nepali PDF reading
+- https://github.com/reaperaccessible/NVDA-AddonsAccess
+- https://github.com/ibrahim-s/maagimAraby
+- https://github.com/mush42/mushydict
+- https://github.com/keyang556/NotepadPlusPlusInputCompositionFix
+- `nvChime` NVChime
+- https://github.com/IsaraRak/omni_translate
 - `openccConverter` OpenCC Chinese Converter
 - `polyglot` Polyglot
 - `quickDictionary` Quick Dictionary
+- `QuickResearch` Quick Research
+- https://github.com/mohitm1y1/quicksense
 - `sayCurrentKeyboardLanguage` sayCurrentKeyboardLanguage
+- https://github.com/bojanlozanovski77/searchItMkdNvdaAddOn
 - `siamSquare` siamSquare พจนานุกรมไทย คลังคำ
-- `textInformation` text information
+- https://github.com/rayo-alcantar/corrector_ortografico_NVDA
+- https://github.com/blindpandas/spellcheck
+- https://github.com/joshknnd1982/spellGrammarCheck
+- https://github.com/ashu-choudhury/sylheti-nvda
+- https://github.com/Merry-ai/nvda-thesaurus
+- https://github.com/appricodes/SystemSpeechTranslator
 - `translate` Translate
-- `vocabularySaver` Vocabulary Saver
+- https://github.com/sheldon-im/translator-gpt-nvda-addon
+- https://github.com/abdel792/verbs
 - `wikiFusion` Wiki Fusion
-- `WordBridge` WordBridge
+- https://github.com/antramcs/WikiChecker
 - `YandexTranslate` Yandex translator for NVDA
+- https://github.com/pitermach/YATTA
+- https://github.com/mhhsei/zhuyin_say
 
-## Math and Science
+## Learning NVDA and Typing
 
-Reading, writing and hearing math.
+Learning NVDA's commands, tips, and typing practice.
+
+- `controlUsageAssistant` Control Usage Assistant
+- `nvdaCoach` NVDA Coach - Interactive Screen Reader Training
+- https://github.com/KevinVelasquezVargas/python_tutor
+- `trainingKeyboardCommands` Training Keyboards Commands
+- `typingCoachAT` Typing Coach: speed, accuracy and typing-test practice
+
+## Math, Science and Study
+
+Reading, writing and hearing math, calculators and converters.
 
 - `Access8Math` Access8Math
-- `edico` EDICO Scientific Editor
+- `myCalculator` Calculator
+- https://github.com/klmlt2008khang-hash/casioCalc
+- `CurrencyConverter` Currency converter
+- `conversorDivisas` Currency converter
+- `decimal2fraction` decimal to fraction convertor
 - `greekMathReader` Greek Math Reader
+- https://github.com/derekriemer/latex-access-matrix
 - `mathSonifier` Math Sonifier - Audio Graphing for Equations & Data
 - `MathCAT` MathCAT: speech and braille from MathML
+- https://github.com/ahemyaz06/math-notebook
+- https://github.com/nibarAhmed/NVDAUnitConverter
+- https://github.com/techvisionaryteam/currency-converter
+- `SimpleCalculator` Simple calculator
+- `spssAccessibility` SPSS Accessibility Plugin
+- `superCalculator` SuperCalculator
+- `TimeCalculator` Time calculator
 
-## Music, Video and Audio
+## Messaging and Social Media
 
-Players, radio, YouTube, downloaders, audio and video editors, and music making.
+Discord, WhatsApp, Telegram, Teams, Zoom and other ways to talk to people.
 
-- `AbsoluteYoutube` AbsoluteYoutube
-- `AccessifyPlay` Accessify Play
-- `appleMusicSuggestLess` Apple Music
-- `AVC` Audio Video Converter
-- `engelsiz_nota` Engelsiz Nota
-- `freeAudio` freeAudio: Radio and more
-- `goldwave` GoldWave
-- `HeadlessPlayer` Headless Media Player
-- `HighSpeedDownloader` High Speed Downloader: Fast & Accessible Video and Audio Downloader
-- `KoruzBiz_Murcr` Koruz.biz MurCr – Audio & Video Trimming, Adding Transitions / Audio / Subtitles
-- `KoruzBiz_MurText` Koruz.biz MurText mp3/mp4 convert to TXT, SRT, VTT
-- `Listen` Listen
-- `maqamKeyboard` Maqamusic
-- `mediaConverter` Media Converter
-- `mp3DirectCut` mp3DirectCut
-- `musicLyricFinder` Music & Lyrics Finder
-- `nvdaComposer` NVDA Composer
-- `obsAccessPlus` OBS Access Plus
-- `professionalMediaDownloader` Professional Media Downloader
-- `quickYoutubeDownloader` Quick Youtube Downloader
-- `referenceToneTuner` Reference Tone Tuner
-- `soundtub` SoundTub - download acessível de áudio e vídeo
-- `SpotifyNVDA` SpotifyNVDA - Listen to Spotify with NVDA
-- `stationPlaylist` StationPlaylist
-- `StudioRecorder` Studio Recorder
-- `subtitle_reader` Subtitle reader
-- `universalTuner` Universal Tuner for NVDA
-- `ytdlpDownloader` Video and Audio Downloader
-- `videoMaker` Video Maker
-- `vintageAudioCDPlayer` Vintage Audio CD Player
-- `VLC` VLC Media Player
-- `xTrack` xTrack
-- `yaMusicHelper` YaMusic Helper
-- `YoutubeAccessPro` YouTube Access Pro
-- `YoutubeChatClientForNVDA` Youtube Canlı Yayın Sohbet İstemcisi
-- `youtubeCaptionReader` YouTube Caption Reader
-- `YoutubePlus` YouTubePlus
-- `YTVideoDownloader` YTVideoDownloader
-- `zaraaxess` Zara Access by L-R Productions
+- https://github.com/tonygeb23/access-for-tiktok
+- `accessibleDiscord` Accessible Discord
+- https://github.com/Naxedim/DiscordAppAccess
+- https://github.com/alexoloopios/discord-enhancements
+- `discordMessageHotkeys` Discord Message Hotkeys
+- https://github.com/blindndangerous/discord-messages-reader
+- https://github.com/cyrmax/DiscordToTray
+- https://github.com/AnimalMetal/Drago-Chat
+- https://github.com/rithishwaran-0/FriendsMessager
+- `KakaoTalkAccessible` KakaoTalk Accessibility Enhancements
+- https://github.com/klmlt2008khang-hash/kTikTok
+- `lineMR` LINE MR (Line Mai Roo) - LINE for Windows accessibility
+- `messageSweeper` Message Sweeper - Clean Slack & Teams messages for NVDA
+- https://github.com/vortex1024/messenger-nvda-addon
+- `messengerAccess` messengerAccess
+- https://github.com/travisroth/ms-teams
+- `QQEnhancement` PC QQ Enhancement
+- `WeChatEnhancement` PC WeChat Enhancement
+- https://github.com/serrebidev/signal-desktop-enhancements
+- https://github.com/heath-toby/nvda-signal-filter
+- `taskSwitcher` Task Switcher
+- https://github.com/andadapt/nvda-teams-chat-reader
+- https://github.com/TechVisionGh/tech_addon
+- https://github.com/InfiArtt/telegram-access
+- https://github.com/keyang556/tdesktopnvda
+- https://github.com/JustiCode/TelegramJusti
+- `unigram` unigram
+- https://github.com/addonFactory/unigramAccess
+- https://github.com/mohamadmehdihashembeigi/UnigramUltra
+- `UnigramCacheCleaner` UnigramCacheCleaner
+- `unigramPlus` UnigramPlus
+- https://github.com/ChenZ2000/UnigramPlus
+- https://github.com/gera-ar/whatsapp
+- https://github.com/InfiArtt/whatsapp-access
+- `WhatsAppCacheCleaner` WhatsApp Cache Cleaner
+- `whatsappWebPlusCompanion` WhatsApp Companion
+- https://github.com/gera-ar/WhatsApp-desktop
+- `whatsappDesktopAccess` WhatsApp Desktop Access
+- `whatsAppNG` WhatsApp Desktop accessibility enhancements
+- `whatsAppEnhancer` WhatsApp Desktop Enhancer
+- `whatsappImageDescriber` WhatsApp Image Description
+- `whatsapp-normalizer` WhatsApp Normalizer
+- https://github.com/LeonardoDBernardes/nvda-whatsapp-unified
+- https://github.com/sulaiman-alqusaimi/whatsapp_enhansements
+- `whatsAppPlus` WhatsAppPlus
+- https://github.com/filipebmoraes/ZoomChatHelper
+- `zoomEnhancements` Zoom Enhancements
 
-## NVDA Tools and Remote Access
+## NVDA Settings and Add-on Tools
 
-Add-on and gesture management, profiles, NVDA settings, training, and NVDA Remote.
+Profiles, gestures, NVDA's settings, backups, and finding and managing add-ons.
 
+- https://github.com/jcoffin1/add-on-developer-updater
+- https://github.com/hxebolax/Add-on-packer
 - `addonStoreSortMemory` Add-on Store Sort Memory
+- https://github.com/josephsl/addonUpdater
 - `addonsHelp` Add-ons documentation
+- https://github.com/abdel792/addonCompatibilityUpdate
 - `addonStoreLite` addon Store Lite
-- `advanced-nvda-remote` Advanced NVDA Remote
-- `autosleepMode` Autosleep Mode
-- `blackout` Blackout - Darkens the screen except for the speech and Braille viewer
+- `applicationDictionary` Application dictionary
 - `checkGestures` Check Input Gestures
-- `commandHelper` Command Helper
-- `commandRunner` Command runner for NVDA input gesture dialog
-- `controlUsageAssistant` Control Usage Assistant
-- `CustomAppModulesMapper` Custom App Modules Mapper
-- `CustomLabels` Custom Labels
+- `crashHero` Crash Hero
+- https://github.com/hxebolax/cricricri-para-NVDA
+- `customNotifications` Custom Notifications
+- `deleteNvdaSettings` Delete NVDA Settings
+- https://github.com/javidominguez/displayAddonsChangelog
 - `DoctorNVDA` DoctorNVDA
-- `enhancedTouchGestures` Enhanced Touch Gestures
 - `extraSettings` Extra Settings
 - `extraTools` Extra Tools
-- `gestureDuplicate` gestureDuplicate
-- `largePrint` Large Print
-- `numpadNavMode` Numpad Nav Mode
+- `genesis` Genesis - Add-on Project Generator for NVDA
+- https://github.com/joshknnd1982/jawsMigrator
+- https://github.com/effortlessvi/jvda-addon
+- `killNVDA` Kill NVDA
+- https://github.com/hemantsoftware/NVDA-All-In-One
+- https://github.com/Johny45-open/NVDABackupManager
 - `NVDACNMirror` NVDA Chinese Community Update Mirror
-- `nvdaCoach` NVDA Coach - Interactive Screen Reader Training
-- `NVDARecorder` NVDA recorder
-- `personalGestureManager` Personal Gesture Manager
+- `nvdaComposer` NVDA Composer
+- https://github.com/sharetoyouaccess/nvda-startup-greeter
+- `NVDAStudio` NVDA Studio
+- https://github.com/trypolis464/NVDAVersion
+- `pausingInfo` Pausing Information
 - `profileAnnouncer` Profile Announcer
-- `proxy` Proxy support
+- https://github.com/hamadatrichine/profilesSwitcher
+- https://github.com/cary-rowen/QuickAdjustment
 - `readonlyProfiles` Readonly Profiles
-- `remapApplicationsKey` Remap Applications key
-- `rdAccess` Remote Desktop Accessibility
-- `remoteSpeechControl` Remote Speech Control
-- `remotePlusPlus` Remote++
-- `robEnhancements` ROB enhancements
-- `stickyNVDAKey` Sticky NVDA Key
+- `RestartExplorer` Restarts Windows Explorer
+- https://github.com/serrebidev/nvda-addon-mirror
+- https://github.com/CyrilleB79/startupOptionWorkaround
 - `superTools` SuperTools
-- `TeleNVDA` Tele NVDA remote assistance
+- https://github.com/hxebolax/Tienda-para-NVDA
 - `tonysEnhancements` Tony's enhancements
 - `addonsTools` Tools for managing add-ons
-- `trainingKeyboardCommands` Training Keyboards Commands
-- `UIANotificationSwitch` UIANotificationSwitch
+- `typing_settings` typing_settings
+- https://github.com/ChrisDuffley/Tienda-para-NVDA
 - `updateChannel` Update channel selector
-- `virtualKeyboard` virtual keyboard
+- https://github.com/opensourcesys/versionCollector
+- https://github.com/visionaccess/visionAccessAddonSharer
+- `WakeSpeaker` Wake Speaker
+- https://github.com/ruifontes/zUtilidades-para-NVDA
 
-## Office, Documents and Books
+## Office, Email and Documents
 
-Word, Excel, Google Docs, PDFs, Markdown, e-books and libraries.
+Word, Excel, Outlook, Thunderbird, Notepad++, PDFs, Markdown, e-books and libraries.
 
+- https://github.com/chaichaimee/AbsoluteNotepadPlusPlus
+- https://github.com/tsengwoody/AccessVPad
+- `emailComposer` AI Email Composer Pro
 - `BOA` BOA: Better Office Accessibility
+- https://github.com/ibrahim-s/bookLibrary
 - `calibre` Calibre accessibility enhancements
-- `textToAudioConverter` Conversor de Texto em Áudio
+- https://github.com/jessewienholts/comment-commander
+- https://github.com/TJOlsen87/demure-Outlook-
 - `docImages` Document Image Access
 - `documentReaderForNvda` Document reader for NVDA
+- https://github.com/kasturibhosale2207-svg/easy-excel-
+- `easyTableCopy` Easy Table Copy
+- `engelsiz_mail` Engelsiz Mail
+- https://github.com/harunkskn1/excel-hucre-rehberi
 - `getem` GETEM E-Kütüphane
 - `googleDocs` Google Docs accessibility
+- https://github.com/sappelmueller/ueberschriftenmanager
+- https://github.com/KatsutoshiTsuji/Kindlead
+- https://github.com/proszczok2002/libreoffice-enchanced
+- https://github.com/strugo10/docListNavigator
+- https://github.com/Johny45-open/ListLevelAddon-for-NVDA
 - `markdownNavigator` Markdown Navigator
+- https://github.com/s-toolkit/markdown-to-html-converter-nvda-addon
+- https://github.com/marcomolinaleija/markdown-converter
+- `MW-word-lexicon` MW-word-lexicon
+- `nepaliReader` Nepali Reader - Preeti, Kruti Dev and Nepali PDF reading
 - `notepadMarkdownBrowseMode` Notepad Markdown Browse Mode
+- `NotepadPlusPlus` Notepad++
+- `officeDesk` Office Desk
+- https://github.com/strugo10/outlookImageHelper
+- https://github.com/jcoffin1/Outlook-Classic-Accessibility
+- `outlookExtended` Outlook Extended
+- https://github.com/joshknnd1982/outlookFirstLineSilence
+- https://github.com/strugo10/outlookSpeechFilter
+- `pageSummary` Page and Document Summary
+- `pdfReader` PDF reader
+- https://github.com/Christianlm/quicklyReachVocabulary
+- `referenceStyler` Reference Styler
+- https://github.com/joshknnd1982/reply-to-sender-outlook
 - `ribbonMenu` Ribbon Menu
 - `scanvox` Scanvox for NVDA
-- `visionAccessExcel` VisionAccess Excel Enhancements
+- `ricerca_testuale_accesso_digitale` Text Search Accesso Digitale
+- `thunderbirdPlus` Thunderbird+ (G4, TB 102)
+- `thunderbirdPlusG5` Thunderbird+ G5.1 (TB >= 140)
+- https://github.com/JosePerezHuanca/txtReader
+- https://github.com/maydayrag/table-reader-nvda
+- https://github.com/seros66/virtualRibbonMenu
+- https://github.com/nvdaes/vitalSourceBookshelf
+- https://github.com/mamasene/wordAccessibility
 - `wordDocAssistant` Word Document Assistant
 - `wordHeaderFooterReader` Word Header & Footer Accessibility Assistant
 - `wordLangSwitch` Word Language Switching
+- `wordPredictor` Word Predictor
+- https://github.com/mforzano/nvda-word-threaded-comments
+- `WordBridge` WordBridge
 
-## Power, Battery and Network
+## Remote Access
 
-Battery levels and charging, keeping the computer awake, Wi-Fi and internet status.
+NVDA Remote and other ways to use or help on another computer from a distance.
 
-- `StayAwake` Accessible StayAwake power management
-- `batteryChime` BatteryChime
-- `BlueToothBatteryReport` Bluetooth Battery Report
-- `btBatterytics` BT-Batterytics
-- `chargingNotifier` Charging Notifier
-- `HibernateSystem` Hibernate the system with a keyboard shortcut
-- `wifiInfo` Informações da rede
-- `internetStatus` Internet Status
-- `keepAwake` Keep awake
-- `Battery_Check` Monitoreo de batería
-- `networkOptimizer` Network Optimization and Diagnostics
-- `networkTools` Network Tools
-- `NVDABatteryReport` NVDA BatteryReport
-- `nvdaNetworkStatus` NVDA Network Status
-- `NVDASpeedTest` NVDA SpeedTest
+- `advanced-nvda-remote` Advanced NVDA Remote
+- https://github.com/serrebidev/NVDARemoteAudioClient
+- `rdAccess` Remote Desktop Accessibility
+- https://github.com/ragb/nvda-tailscale
+- `remoteSpeechControl` Remote Speech Control
+- `remote` Remote Support
+- `remotePlusPlus` Remote++
+- https://github.com/herwigfelix/remremote
+- `TeleNVDA` Tele NVDA remote assistance
+- https://github.com/tooncfbt-oss/TH_toonremote
+- `WinTeleport` WinTeleport
 
-## Programming, Terminals and Testing
+## Screen Privacy and Display
 
-Consoles and terminals, code editors, NVDA add-on development and accessibility testing.
+Screen curtains, magnifiers, highlighting and screenshots.
 
-- `AccessibleTerminalViewer` AccessibleTerminalViewer
-- `axygenChecklist` Axygen Checklist
-- `cliHelper` CLI Helper
-- `CMDReader` CMDReader
-- `contrast-checker-nvda` Color Contrast Checker for NVDA
-- `consoleToolkit` Console Toolkit
-- `DBeaver-eclipse-nvda` DBeaver Eclipse NVDA
-- `detailedElementInfo` Detailed Element Info
-- `devStatusPanel` Developer Status Panel
-- `evtTracker` Event Tracker
-- `genesis` Genesis - Add-on Project Generator for NVDA
-- `IndentNav` IndentNav
-- `IntelliJImproved` IntelliJ Improved
-- `logViewer` logViewer
-- `NotepadPlusPlus` Notepad++
-- `nvdaDevTestToolbox` NVDA Dev & Test Toolbox
-- `github` NVDA Integration for GitHub
-- `NVDAStudio` NVDA Studio
-- `objWatcher` obj Watcher
-- `termAssist` TermAssist — terminal assistant
-- `terminalAccess` Terminal Access for NVDA
-- `terminalViewNVDA` Terminal View
-- `winFormsDesignerAccessibilizer` WinForms Designer Accessibilizer
+- `blackout` Blackout - Darkens the screen except for the speech and Braille viewer
+- https://github.com/nkumarm46nkumarm46/Focus-Curtain-NVDA-Addon
+- https://github.com/mesteranas/focus_screenshot-nvda-adon
+- https://github.com/BabbageCom/NVDA_HighlighterPlus
+- `largePrint` Large Print
+- https://github.com/weingartner-org/nvzoom
+- https://github.com/keyang556/screencurtainpasswordnvda
+- https://github.com/AbhishekSRaut/ScreenLayer
+- `screenshots` screenshots wizard
+- https://github.com/OSadovy/webcam-helper-nvda-addon
+- `winMag` Windows Magnifier
 
-## Reading and Navigation
-
-Moving around and reading windows, tables, text and objects, and using the mouse from the keyboard.
-
-- `charInfo` Character information
-- `columnsReview` Columns Review
-- `content_priority_reading` Content priority reading
-- `cursorLocator` Cursor Locator
-- `documentFormattingRotor` Document Formatting Rotor
-- `easyTableNavigator` Easy Table Navigator
-- `easyNavigation` easyNavigation
-- `enhancedControlSupport` Enhanced Control Support
-- `EnhancedFindDialog` Enhanced find dialog for NVDA
-- `enhancedObjectNavigation` Enhanced Object Navigation
-- `FindManager` FindManager
-- `goldenCursor` Golden Cursor
-- `itemOrderAnnouncer` Item Order Announcer
-- `jawsFareImleci` JAWS Mouse Cursor
-- `mouseEnhancement` Mouse Enhancement
-- `multiFocus` MultiFocus - Multiple Cursors & Focus Manager for NVDA
-- `objPad` ObjPad
-- `pageSummary` Page and Document Summary
-- `ProgressReader` ProgressReader
-- `quickUISearch` Quick UI Search
-- `reportOnce` Report object position only once
-- `reviewCursorFind` Review Cursor Find
-- `SentenceNav` SentenceNav
-- `tabloGezimi` Table Navigation
-- `toolbarsExplorer` ToolbarsExplorer
-- `universalFocusTracker` Universal focus tracker
-- `virtualRevision` Virtual Review
-- `wordNav` WordNav
-
-## Sounds and Earcons
+## Sound Cues
 
 Sounds in place of or alongside speech: earcons, typing sounds, progress bars and audio themes.
 
 - `advanced_audio_themes` Advanced Audio Themes
 - `alessaEffectsSoundsProphetic` Alessa Effects Sounds Prophetic - efeitos sonoros para o NVDA
+- https://github.com/AngelsClan/angel-audio-keeper
+- https://github.com/aryanchoudharypro/audiothemesNG
+- https://github.com/Electro-Jam-Instruments/NVDAPlugIns
+- https://github.com/davidacm/beepKeyboard
+- https://github.com/sulaiman-alqusaimi/char_silencer
 - `phoneticPunctuation` Earcons and speech rules
-- `lockChime` LockChime
+- https://github.com/davidacm/enhancedTones
+- https://github.com/muhammedmusthafarvedappal/Funny-obj-sounds-nvda
+- https://github.com/aefren/Hibiki
+- https://github.com/muhammedmusthafarvedappal/Screenreader-sounds-nvda
+- https://github.com/muhammedmusthafarvedappal/Lock-sound-nvda
 - `navSounds` Navigation Sound Effects
-- `nvChime` NVChime
-- `objBoundaryFeedback` Object Boundary Feedback
+- https://github.com/elmerbarrientos/sonidos-de-navegacion-de-NVDA
+- `noBeepsSpeechMode` NoBeepsSpeechMode
+- https://github.com/maxe-hsieh/ObjLocSound
 - `objLocTones` Object Location Tones
-- `pleasant_progress_bar` Pleasant Progress Bar
+- `PPAWakeUp` PPA Tatip WakeUp ตาทิพย์จงตื่น!
 - `progressPulse` Progress Pulse
-- `soundDictionaries` Sound Dictionaries
+- https://github.com/audioses/rateAdjuster
+- https://github.com/BlindedByRainbows/nvda-silence-toggle-keys
+- https://github.com/addonWorkshop/soundBeforeCapital
+- https://github.com/alimohamed-eg/soundcue
+- https://github.com/ilyapashuk/SoundFile-nvda-addon
+- https://github.com/nuttawat-arch/soundThemes_For_NVDA
 - `soundAlign` soundAlign
+- https://github.com/ilyapashuk/SoundsKeyboard-nvda-addon
+- `toneMaster` Tone Master
+- https://github.com/muhammedmusthafarvedappal/Typing-sound-nvda
 - `typix` Typix
+- https://github.com/masonasons/Unspoken
+- https://github.com/SeanTolstoyevski/unspokenPy3
+- `Unspoken-ng` Unspoken-ng 3D Audio
+- https://github.com/BarryAllen53/nvda-voiceover
 - `withSounds` With Sounds
 
-## Support for Other Programs
+## Speech and Announcements
 
-Makes a particular program work better with NVDA.
+What NVDA says and when: speech history, dictionaries, numbers, symbols, notifications and progress bars.
 
-- `sunoAccessibility` Accessibility for Suno AI
-- `arubaSignCampiFirma` ArubaSign - Campi firma
-- `asusRouterAccess` ASUSWRT Accessibility
-- `atlastiAccessibility` Atlas.ti Accessibility Enhancements
-- `Banking4W` Banking4W - Topbanking
-- `dropbox` Dropbox
-- `eMule` eMule
-- `filezilla` FileZilla
-- `internetDownloadManager` Internet Download Manager
-- `localSendAccess` LocalSend Accessibility
-- `MetaTrader` MetaTrader
-- `pcloud` pcloud
-- `protonVPNAccessibility` ProtonVPN Accessibility
-- `spssAccessibility` SPSS Accessibility Plugin
-- `talkingMetaTrader` Talking Meta Trader 5
-- `v2rayN` v2rayN
-- `vismaAdministration` Visma Administration
-- `winFormsNet48Fixes` WinForms .NET 4.8 Fixes
-
-## Time, Calendars, Reminders and Weather
-
-Clocks, calendars, timers, reminders and weather.
-
-- `agenda` Accessible agenda
-- `accessWeather` AccessWeather - Previsão do Tempo
-- `calendario_simples_BR` Calendário Simples BR
-- `clock` Clock
-- `dayOfTheWeek` Day of the week
-- `ethiopianBahreHasab` Ethiopian Calendar, Bahre Hasab & More
-- `hijriDate` hijri date
-- `instantTimer` Instant Timer
-- `leanCalendar` leanCalendar
-- `dateParser` Parses and speaks date and time expressions
-- `GestorDePomodoros` Pomodoros Manager
-- `vatsal` Reminder
-- `ReminderApp` ReminderApp
-- `minuter` Second and minute time cues
-- `TimerForNVDA` Simple Timer and stopwatch for NVDA
-- `timezone` Time Zoner
-- `weatherChecker` Weather Checker
-- `weatherReport` Weather Report
-- `Weather_Plus` Weather_Plus
-
-## Typing, Text and Clipboard
-
-Clipboard managers, text snippets and expansion, special characters and text tools.
-
-- `Autoclip` Autoclip, automatically speak clipboard content when it changes
-- `cleanTerminalOutput` Clean Terminal Output
-- `ClearClipboard` Clear Clipboard
-- `clipContentsDesigner` Clip Contents Designer
-- `clipboardAnnouncer` Clipboard Announcer
-- `ClipboardContentEditor` Clipboard Content Editor
-- `clipboardEnhancement` Clipboard Enhancement
-- `ClipHistory` ClipboardHistory
-- `ClipMaster` ClipMaster - Enhanced Clipboard Management for NVDA
-- `clipspeak` Clipspeak
-- `wordCount` Count elements of the selected text
-- `easyTableCopy` Easy Table Copy
-- `enDashBash` En Dash Bash
-- `EnhancedClipboardReading` Enhanced Clipboard Reading
-- `nvdaClipboard` NVDA Clipboard
-- `REGEXPlusPlus` REGEX++
-- `frequentText` Regists blocks of text frequently used
-- `reviewCursorCopier` Review Cursor Copier
-- `ShowClipboard` Show Clipboard Content
-- `simpleCopy` simpleCopy
-- `specialCharacter` specialCharacter
-- `speechHistory` Speech history review and copying
-- `snippetsForNVDA` Text snippet handling features for NVDA
-- `uTalk` uTalk
-- `wordPredictor` Word Predictor
-- `xBlock` xBlock
-- `xPand` xPand
-
-## Voices and Speech
-
-Speech synthesizers, switching voices and languages, and how NVDA speaks numbers, symbols and controls.
-
-- `AiSound5` AiSound5 Chinese TTS Add-On For NVDA
+- https://github.com/davidacm/accessiblePassPrompt
+- `ipaPhoneticSymbols` Accessible Phonetics
 - `NVDAAnnounceYears` Announce Years
-- `applicationDictionary` Application dictionary
-- `autoTTS` Auto TTS for NVDA
-- `AutoLang` AutoLang
+- https://github.com/nvda-ru/BalloonHistory
+- `BrowsersDictionary` BrowserDictionary
 - `capitalSelectionIndicator` Capital Selection Indicator
-- `cedar` Cedar
 - `charDescMerge` Char Desc Merge
+- https://github.com/trssharp/classicspeech-nvda
 - `contextualPronunciation` Context-aware pronunciation normalization
-- [DecTalk TTS](https://github.com/alexoloopios/dectalk-nvda)
-- `dengjen_neural_voices` Dengjen Neural Voices
-- `dialingo` Dialingo
+- `customSpeakTypedCharacters` Custom Speak Typed Characters and Words
+- https://github.com/alexoloopios/NVDA-CustomTones
+- `WebDataSSML` data-ssml for web
+- `dictionaries` Dictionaries
 - `DictionaryDisplayLite` DictionaryManager
-- `emoticons` Emoticons
+- `documentFormattingRotor` Document Formatting Rotor
+- https://github.com/ABuffEr/documentFormattingHelper
+- https://github.com/InfiArtt/emoji-id
+- `enhancedControlSupport` Enhanced Control Support
 - `EnhancedDictionaries` Enhanced dictionaries processing for NVDA
-- `enhancedLanguageDetection` Enhanced Language Detection
-- `enhanced_symbol_cycler` Enhanced Symbol Cycler
-- `espeakSilenceRawEmoji` eSpeak NG: Silence Raw Emoji
-- [Edge TTS](https://github.com/timonvanhasselt/EdgeTTSreader-NVDA-addon)
+- https://github.com/davidacm/EnhancedPhoneticReading
 - `fastRead` FastRead
-- `festival` Festival Speech Synthesis System
 - `globalSonicPitch` Global Sonic Pitch
-- `googleTtsForNvda` Google TTS For NVDA
-- `Hear2ReadNG` Hear2Read Indic Speech Synthesizer
-- [IBM TTS](https://github.com/davidacm/NVDA-IBMTTS-Driver)
-- `LangDetectSpeech` LangDetectSpeech
-- `deltaTalk` MicroPower DeltaTalk TTS
+- `hardSubReader` HardSub Reader
+- https://github.com/davidacm/textSilencer
+- https://github.com/visionaccess/indianNumberReader
+- https://github.com/rameshpatil7721/indianNumberSystem-NVDA-Addon
+- `instantAccess` instant Access
+- `invisible` invisible Browser Dictionary
+- https://github.com/Daylinkland/nvda-large-numbers
+- https://github.com/tommihaa/Lausu
+- https://github.com/TybotFr/NVDA_addon-MouseReadAfterStopDelay
+- https://github.com/joshknnd1982/muteBrowseMode
+- https://github.com/BlindedByRainbows/noOutOfSpellingError
+- https://github.com/nvda-ru/NoSpeakRolls
+- https://github.com/travisroth/NotificationsController
 - `numberLanguage` Number Language
-- `numberProcessing` Number Processing
-- `PPAWakeUp` PPA Tatip WakeUp ตาทิพย์จงตื่น!
+- https://github.com/mehranlatifi83/numberPatterns
+- `num2words` Number to word support for NVDA
+- https://github.com/addonWorkshop/nvdaControllerUncancel
+- https://github.com/dpy013/nvda-document-settings
+- https://github.com/jonathans859/NVRS
+- `objBoundaryFeedback` Object Boundary Feedback
+- https://github.com/lukaszgo1/percentageChecker
+- https://github.com/AfafayuYukii/Phonetic_Dictionary
+- `pleasant_progress_bar` Pleasant Progress Bar
+- https://github.com/sylvanova/QuietConsole
+- https://github.com/nvdaes/reportPasswords
 - `reportSymbols` Report Symbols
-- `RHVoice` RHVoice
+- `TransIPA` Reporting the International Phonetic Alphabet in Braille
+- https://github.com/sulaiman-alqusaimi/role_announce
 - `controlTypeBeforeLabel` Say control type before label
+- https://github.com/dnz3d4c/sayDescription
+- https://github.com/Koshux/screen-reader-mirror-nvda
 - `setDescriptionDelay` Set Character Description Delay
-- `smartSpeakKeys` Smart Speak Keys Filter
-- `sonataSherpaVoices` Sonata Sherpa Voices
-- `soundWave` soundWave: Faster-than-realtime text-to-audio renderer
+- `soundDictionaries` Sound Dictionaries
+- https://github.com/tspivey/speakPasswords
+- `SpeakDecoratedText` SpeakDecoratedText
+- `SpeaKey` SpeaKey
+- https://github.com/Zseli22/speechClick
+- https://github.com/riadassoum/speechdeck
+- https://github.com/addonWorkshop/speechFilter
+- https://github.com/davidacm/SpeechHistoryExplorer
+- `speechHistory` Speech history review and copying
+- `speechLogger` Speech Logger
+- https://github.com/arkam-shakil/speech-marker
+- https://github.com/saifeldeen377/Speech_Resumer
+- https://github.com/cary-rowen/NVDASpeecRewind
 - `speechStyles` Speech Styles
 - `StateBeforeLabel` StateBeforeLabel
 - `switchSynth` Switch synth
-- `symbolCompressor` Symbol and Emoji Compressor
-- `textnormalizer` text normalizer
-- `tiflotecniaVoices` Tiflotecnia voices for NVDA
+- https://github.com/hkatic/symbolLevelBackwards
+- https://github.com/davidacm/synthRingSettingsSelector
+- `TemporarySkip` TemporarySkip
+- https://github.com/javidominguez/speakTypingWords
+- https://github.com/amirsol81/nvda-typing-spelling-rate
+- `UIANotificationSwitch` UIANotificationSwitch
+- https://github.com/islambenmebarekdz-collab/nvda-verbosity-plus
 - `voiceProfiles` Voice Profiles
 - `voiceSwitcher` Voice Switcher
 - `voiceToggle` VoiceToggle
+- `windowState` Window State
+- https://github.com/SSugumar2/Window-state-Announcer
+
+## Speech Synthesizers and Voices
+
+Speech synthesizers and voices, and switching between them.
+
+- https://github.com/tgeczy/accent-messenger
+- https://github.com/averlice/achernar-nvda
+- https://github.com/joshknnd1982/acuvoice-c89
+- https://github.com/fellype12camargo-cyber/Add-on-Phonon-PT-For-NVDA
+- https://github.com/seros66/Ailin-TTS
+- `AiSound5` AiSound5 Chinese TTS Add-On For NVDA
+- https://github.com/elbashamahmoudnader-prog/alhakawati
+- https://github.com/michaldziwisz/apollo
+- https://github.com/OnjLouis/apolloJuno
+- https://github.com/blazyenterprises/art-tts
+- `autoTTS` Auto TTS for NVDA
+- `AutoLang` AutoLang
+- https://github.com/samtupy/b32tts_wrapper
+- https://github.com/joshknnd1982/bestspeech-c89
+- https://github.com/jcoffin1/bestspeech-tts-for-nvda
+- https://github.com/riadassoum/ClaritySynth
+- https://github.com/mad-gamer26/Classic-Vocalizer
+- https://github.com/Levi-Gobin/classicvoices
+- `CMDPiper` CMDPiper
+- https://github.com/joshknnd1982/cybertalk-c89
+- https://github.com/actlaboratory/DASH
+- [DecTalk TTS](https://github.com/alexoloopios/dectalk-nvda)
+- https://github.com/masonasons/DECTalkNVDA
+- https://github.com/umesh-rathore/DECtalkTts
+- `dengjen_neural_voices` Dengjen Neural Voices
+- https://github.com/Zseli22/DiphoneForge
+- https://github.com/dgomez42/dt4621
+- https://github.com/akse0435/dtexp-nvda
+- `dual_voice` Dual Voice for NVDA
+- `eastern_armenian_voices` Eastern Armenian Voices
+- [Edge TTS](https://github.com/timonvanhasselt/EdgeTTSreader-NVDA-addon)
+- https://github.com/Sightless-Soundworks/ElevenLabsTTS-NVDA
+- https://github.com/DarkoMilosevic86/eloquence-serbian
+- https://github.com/Nick6489/Eloquence64RS
+- https://github.com/fastfinge/eloquence_64
+- https://github.com/pumper42nickel/eloquence_threshold
+- `enhancedLanguageDetection` Enhanced Language Detection
+- https://github.com/actlaboratory/ERE
+- `espeakSilenceRawEmoji` eSpeak NG: Silence Raw Emoji
+- `espeakWitMbrola` Espeak with Mbrola included
+- https://github.com/fabiolimace/espeak-br-nvda-addon
+- https://github.com/mehranlatifi83/espeak2025
+- https://github.com/mortezashamloo/espeak_glm
+- https://github.com/riadassoum/Fasih
+- `festival` Festival Speech Synthesis System
+- https://github.com/tgeczy/Flexvoice-wrapper
+- https://github.com/muhammedmusthafarvedappal/Freettsnvda
+- https://github.com/rommix0/glottis-tts
+- `googleTtsForNvda` Google TTS For NVDA
+- https://github.com/tgeczy/google-ics-tts
+- `Hear2ReadNG` Hear2Read Indic Speech Synthesizer
+- https://github.com/bazzingacoder/himaHindiTTS
+- https://github.com/bazzingacoder/himaTTS
+- [IBM TTS](https://github.com/davidacm/NVDA-IBMTTS-Driver)
+- https://github.com/joshknnd1982/infovox
+- https://github.com/joshknnd1982/infovox330-nvda
+- https://github.com/joshknnd1982/jawsEloquenceTyping
+- https://github.com/kapamilya-shinji/kapamilya-voice
+- https://github.com/jame25/kokoro-tts-nvda
+- https://github.com/MaxLogic/kokoro-tts-nvda
+- `LangDetectSpeech` LangDetectSpeech
+- https://github.com/hkatic/laprdus
+- https://github.com/tgeczy/leopard-speech
+- https://github.com/OnjLouis/lfm3AudioNVDA
+- https://github.com/guilevi/librc8650
+- https://github.com/nooreeqalb-hub/lingua-nvda
+- https://github.com/xogium/mbrola-espeak-ng
+- https://github.com/Mbrola-NG/Mbrola-NG
+- https://github.com/muhammedmusthafarvedappal/mbrola-nvda
+- https://github.com/Pates2004/Mespeak-NVDA
+- https://github.com/muhammedmusthafarvedappal/Meta-mmstts-nvda
+- `deltaTalk` MicroPower DeltaTalk TTS
+- https://github.com/TurekCom/milena
+- https://github.com/SeanRandall/Modernmono
+- https://github.com/masonasons/monologue16-NVDA
+- `netSesTTS` Net Ses TTS
+- https://github.com/ersalih51/netokur-nvda-addon
+- `newfon` Newfon speech synthesizer
+- https://github.com/muhammedmusthafarvedappal/Ninada-tts-nvda
+- https://github.com/trypsynth/Novelty-eSpeak-Synths
+- https://github.com/Lo-lo78/NVDA-eSpeak-Voice-Designer
+- https://github.com/jiriholzinger-crypto/NVDA_Harmonizer
+- https://github.com/anujj87/NVDAInflectMicroTTS
+- https://github.com/kzsanpei-a11y/nvdajp-jtalk-takumi
+- https://github.com/anujj87/NVDAKittenTTS
+- https://github.com/tsengwoody/OneCoreFix
+- https://github.com/Mudb0y/openevv
+- https://github.com/muhammedmusthafarvedappal/Opensapi-nVda
+- https://github.com/RetroBunn/OpenTV
+- https://github.com/timonvanhasselt/optispeech-nvda-screenreader-addon
+- https://github.com/joshknnd1982/orpheus-c89
+- https://github.com/tgeczy/outspoken-nvda
+- https://github.com/tgeczy/panthera-speech
+- https://github.com/tgeczy/pcrobot-emulator
+- https://github.com/TigreGotico/phoonnx-AddonNVDA
+- https://github.com/davidacm/PicoTTS-NVDA
+- https://github.com/OnjLouis/pocket-TTS-nvda-screenreader-addon
+- https://github.com/farid5006/PolyVoice
+- https://github.com/OnjLouis/prose2000
+- https://github.com/joshknnd1982/provoice-c89
+- `RHVoice` RHVoice
+- https://github.com/OnjLouis/samsungGalaxyVoices
+- https://github.com/OnjLouis/samsungTVVoices
+- `SanamLuang` SanamLuang
+- https://github.com/joshknnd1982/sapi5-organizer-nvda
+- https://github.com/AfafayuYukii/Script-Switcher
+- https://github.com/joshknnd1982/smoothTalker-sbaitso
+- https://github.com/joshknnd1982/softvoice
+- https://github.com/joshknnd1982/softvoice-c89
+- `sonataSherpaVoices` Sonata Sherpa Voices
+- https://github.com/mush42/sonata-nvda
+- https://github.com/timonvanhasselt/soprano-TTS-NVDA-addon
+- https://github.com/tgeczy/ssi263-speech
+- https://github.com/maydayrag/starvoice
+- https://github.com/fastfinge/supertonic-nvda
+- https://github.com/timonvanhasselt/supertonic-nvda-screenreader-addon
+- https://github.com/pcressant/synthe3-ng
+- https://github.com/technicalskillssolutions/technical-skills-speach
+- https://github.com/tgeczy/TGSpeechBox
+- `LanguageIdent` This plugin identifies the language of any spoken text and automatically switch to the appropriate language before it is spoken with ease.
+- `tiflotecniaVoices` Tiflotecnia voices for NVDA
+- https://github.com/Eagalon/tiny-voca-nvda-addon
+- `ttAnnouncer` TT-announcer
+- https://github.com/RetroBunn/TTUSB-NVDA
+- https://github.com/actlaboratory/UML
+- https://github.com/bhargav-vision-aid/VA-HFI2026-Team3
+- https://github.com/klmlt2008khang-hash/vnNaturalVoiceStudio
+- https://github.com/djgraco/vocalizer-automotive-32bit-bridge
+- https://github.com/blazyenterprises/vocalizer-mobile-tts
+- https://github.com/notex29/Vocalvault-TTS
+- https://github.com/blazyenterprises/voice-signal-tts
+- https://github.com/MaxLogic/voice-switcher-nvda
+- https://github.com/tgeczy/votraxsc01-speech
+- https://github.com/dengopaiv/Votraxxion
 - `vozNativaDoDosvox` Voz nativa do DOSVOX
+- https://github.com/lucasantoniocwb/voznativa-nvda
+- https://github.com/actlaboratory/VSU
+- https://github.com/joshknnd1982/winspeech-c89
 - https://github.com/ShotgunSpoon/Wintalker
 - `WorldVoice` WorldVoice
 
+## Support for Specific Apps
+
+Makes a particular program work better with NVDA.
+
+- https://github.com/albzan/10dita-nvda
+- https://github.com/ersalih51/4k-video-downloader-plus-nvda-addon
+- `win11_access` Accessibility enhancement for windows 11
+- `sunoAccessibility` Accessibility for Suno AI
+- https://github.com/daliana907/biosManager
+- https://github.com/ndubus/agenda
+- https://github.com/addonWorkshop/aidaMenu
+- https://github.com/hxebolax/Accesibilidad-para-AirLiveDrive
+- https://github.com/TybotFr/NVDAext_Alcatel-Lucent-4059mac
+- `alzaker` alzaker
+- `arubaSignCampiFirma` ArubaSign - Campi firma
+- `asusRouterAccess` ASUSWRT Accessibility
+- `atlastiAccessibility` Atlas.ti Accessibility Enhancements
+- https://github.com/dave090679/audibledownloadmanager
+- https://github.com/Pates2004/autorun-organizer-access
+- https://github.com/dave090679/avp
+- https://github.com/BigSaurus/axedit-accessibility
+- `Banking4W` Banking4W - Topbanking
+- https://github.com/lukaszgo1/Becky
+- https://github.com/addonWorkshop/clashControl
+- https://github.com/willbilec/nvda-codex-accessibility-improvements
+- https://github.com/dave090679/cyberghost_vpn_nvda
+- `DBeaver-eclipse-nvda` DBeaver Eclipse NVDA
+- `dropbox` Dropbox
+- `edico` EDICO Scientific Editor
+- `eMule` eMule
+- `enpass` enpass
+- https://github.com/serrebidev/evolutionFixes
+- `faceguide` FaceGuide
+- `faceGuideModern` FaceGuide-Modern
+- https://github.com/ndubus/fiche
+- `filezilla` FileZilla
+- https://github.com/slohmaier/NVDAiCloudPasswordManager
+- https://github.com/dave090679/imazing
+- `internetDownloadManager` Internet Download Manager
+- https://github.com/dave090679/klicktel
+- `lambda` Lambda math editor addon
+- https://github.com/dave090679/lazarus
+- https://github.com/jhonata192/lolAccessibility
+- https://github.com/keyang556/linedesktopnvda
+- `localSendAccess` LocalSend Accessibility
+- https://github.com/pawin35/meb-access
+- `MetaTrader` MetaTrader
+- `mp3DirectCut` mp3DirectCut
+- https://github.com/grisov/nau
+- https://github.com/dave090679/nordvpn
+- https://github.com/krzyywyy/od-access
+- `pcloud` pcloud
+- https://github.com/ersalih51/pcloud-drive-access
+- `perky` Perky Duck
+- https://github.com/andreykadelite/nvda-powermanager-access
+- `ProgressReader` ProgressReader
+- https://github.com/saedmohamedn2210-create/Qadreen
+- `rtkuwp` realtek audio console
+- https://github.com/tunmi13productions/reFX-Cloud-Access
+- `robEnhancements` ROB enhancements
+- https://github.com/enzowenterstein-collab/sarAccess
+- `sayProductNameAndVersion` Say Product Name and Version
+- `solarMonitor` Solar Monitor
+- `startallback` StartAllBack 無障礙增強
+- `streamfab` streamfab
+- https://github.com/dave090679/banking4w
+- `talkingMetaTrader` Talking Meta Trader 5
+- `telephoneOperator` Telephone Operator
+- https://github.com/ernie96/TimePlayer
+- https://github.com/BlindTechLab/tdx
+- https://github.com/jawhien/extendedTotalCmd
+- `totalCommanderExtended` Total Commander Extended
+- `tTalk` tTalk
+- `unigetui` unigetui
+- `uTalk` uTalk
+- https://github.com/ferhatbkr/uyap-editor-nvda
+- `virtualbox` virtualbox
+- `vismaAdministration` Visma Administration
+- `vm_auto_maition` VM Auto Maition
+- https://github.com/AnimalMetal/vps-file-manager
+- `wintenApps` Windows App Essentials
+- https://github.com/ashu-choudhury/linda-wine-bridge
+- `wisprFlow` Wispr Flow for NVDA
+- `wordpressManager` WordPress Manager
+- https://github.com/surfer0627/Writer-IA2-Table-Navigation
+- `xPlorer` xPlorer
+- https://github.com/aikeokmnv/yemAccessibility
+
+## Time, Weather, News and Daily Life
+
+Clocks, calendars, timers, reminders, weather, news, notes and contacts.
+
+- `agenda` Accessible agenda
+- https://github.com/daliana907/climaAccesible
+- `accessWeather` AccessWeather - Previsão do Tempo
+- https://github.com/larry801/accurate_weather
+- `BMI` Calculate your BMI
+- `calendario_simples_BR` Calendário Simples BR
+- https://github.com/MiguelBarrazaAr/nvda-cashflow
+- https://github.com/GaryMp/clima_speak
+- `clock` Clock
+- https://github.com/abdel792/closerMag
+- `contactsManager` Contacts Manager for NVDA
+- `continuousClock` ContinuousClock and Periodic Announcer
+- `crypto_info` crypto info
+- `dayOfTheWeek` Day of the week
+- `diario` Diary for NVDA
+- `ethiopianBahreHasab` Ethiopian Calendar, Bahre Hasab & More
+- https://github.com/abdel792/footballCalendars
+- https://github.com/rafaela-sborges/addon-f1
+- https://github.com/Brayanrc18/Mis-Score
+- https://github.com/piotrktarasewicz/ptcalendarmanager
+- `instantTimer` Instant Timer
+- `invisinote` invisinote
+- https://github.com/tawuttichai2540-sys/nvda-iot-control
+- `jalaliDateAnnouncer` Jalali Date Announcer
+- https://github.com/KoKyawCoder/KHW-Speak-Note
+- `kurum_rehberi` Kurum Rehberi
+- `leanCalendar` leanCalendar
+- https://github.com/Christianlm/Luna
+- `chiensGuides` Mon chien-guide NVDA
+- https://github.com/beatboxmaster/news-feeds-nvda-addon
+- https://github.com/OnjLouis/newsFusion
+- https://github.com/aris9952/newsHub
+- `NotasWorkflowNVDA` Notas Workflow NVDA - Notes in status lanes
+- `noteDiary` Note Diary for NVDA
+- https://github.com/sappelmueller/notizverwaltung
+- https://github.com/davidacm/NoteManagerAddon
+- https://github.com/InfiArtt/nusa-news-id
+- `nvda_reminder` NVDA Reminder
+- https://github.com/Peetchy/NVDATabSet
+- https://github.com/michaelsss16/TaskList
+- `dateParser` Parses and speaks date and time expressions
+- https://github.com/taljazz/nvda-pomodoro
+- `GestorDePomodoros` Pomodoros Manager
+- https://github.com/antramcs/PVPCChecker
+- `quickNote` Quick Note Taker
+- https://github.com/adil-adysh/quickNotes
+- `quickNotetaker` Quick Notetaker
+- https://github.com/Christianlm/proMemoria
+- `rastreiosCorreio` rastreios correio
+- `readFeeds` Read Feeds
+- `recordatorios` Recordatorios
+- `vatsal` Reminder
+- `ReminderApp` ReminderApp
+- `rssFeedFinder` RSS Feed & Category Finder
+- https://github.com/ABuffEr/rssowlnixSupport
+- `minuter` Second and minute time cues
+- https://github.com/Accessibility-armenia/nvda-SessionTimer
+- `TimerForNVDA` Simple Timer and stopwatch for NVDA
+- `SmartHomeControl` Smart Home Control
+- https://github.com/sulemananwar268/SoundClock
+- https://github.com/Danielgelsdorf/NVDAAddon-SpeakActions
+- https://github.com/nvda-ru/StopWatch
+- `superplusContacts` SuperPlus Contacts
+- `tabelaBrasileirao` Tabela do Brasileirão
+- https://github.com/kailas2103/-time-and-focus-announcer
+- `timezone` Time Zoner
+- https://github.com/mzanm/NVDA_TimeWithSeconds
+- `todoistNvda` Todoist for NVDA
+- `virtualNotesForNVDA` Virtual Notes For NVDA (creates virtual notes to be read by NVDA)
+- `stickyNotes` Virtual Sticky Notes
+- `vocabularySaver` Vocabulary Saver
+- `weatherChecker` Weather Checker
+- `weatherReport` Weather Report
+- `Weather_Plus` Weather_Plus
+- `xTrack` xTrack
+- https://github.com/proszczok2002/zakupocholik
+
+## Voice Typing and Voice Control
+
+Typing and running commands by voice.
+
+- `aivoicedictation` AI voice dictation
+- https://github.com/dictationbridge/dictationBridge
+- https://github.com/saifeldeen377/geminiVoiceTyping
+- https://github.com/willbilec/nvda-voice-input
+- https://github.com/Smart-and-Accessible-Tech-with-Kashwi/offline-voice-typing-accessible-tech-with-kashwi
+- `polskieDyktowanie` Polish Dictation
+- `typelessAccess` Typeless Access
+- `TypeTalkAI` TypeTalk AI - Advanced Voice Typing & AI Assistant
+- https://github.com/sushil0c/typingaccess
+- `VIVOVoiceInput` VIVO Voice Input
+- `voiceInput` Voice Input
+- https://github.com/master-dharesh/voiceTyper
+
 ## Web Browsing
 
-Browse mode, web page navigation, bookmarks, links, feeds and browser support.
+Browse mode, web page navigation, bookmarks, links and browser support.
 
 - `AbsoluteSite` AbsoluteSite
+- https://github.com/rakeshhonisty/accessible-n8n-nvda-addon
+- https://github.com/hxebolax/AcortadorURL
+- `addressBar` Address Bar Manager
+- https://github.com/joshknnd1982/browseModeCaretFix
 - `contentFirstBrowse` Browse mode content first
+- `browserHistoryRemover` browser history remover (V2)
 - `browserOptions` Browser Options
-- `BrowsersDictionary` BrowserDictionary
 - `browsernav` BrowserNav
+- https://github.com/hxebolax/Utilidades-Chrome
 - `customBrowseMode` Custom Browse Mode
-- `enhancedAnnotations` Enhanced Annotations
+- https://github.com/fauzan-january/direct-download-link-generator
+- `directLink` Direct Link
 - `favoriteLinks` Favorite links
-- `invisible` invisible Browser Dictionary
-- `lastItemAnnouncer` Last Item Announcer
+- `googleQuickSearch` Google Quick Search
 - `linkLibrary` Link Library
+- https://github.com/sappelmueller/linkliste
+- https://github.com/abdallah-hader/linkManager
+- https://github.com/AAyoubelbakhti/Gestor-De-Enlaces-para-NVDA
+- https://github.com/amirsol81/links-management
 - `mainLandmarkNavigator` Main Landmark Navigator
 - `MSEdgeDiscardAnnouncements` Microsoft Edge discard announcements
-- `Mozilla` Mozilla Apps Enhancements
+- https://github.com/abdel792/myFavoriteTopics
+- `norlayLinkChecker` Norlay Link Checker
+- https://github.com/weingartner-org/nvtable
 - `openLinkWith` Open Link With
 - `pageReporter` Page Reporter
-- `placeMarkers` Place markers
-- `readFeeds` Read Feeds
-- `rssFeedFinder` RSS Feed & Category Finder
-- `screenWrapping` screen wrapping for nvda
+- `readLater` Read Later
 - `searchWith` Search With
 - `SiteMarker` SiteMarker
 - `TextMarksTheSpot` Text Marks the Spot
+- https://github.com/mltony/nvda-text-nav
+- https://github.com/tirupati223/urlAnnouncer
+- https://github.com/addonWorkshop/URLPlayer
 - `urlShortener` URL Shortener
+- https://github.com/komilblindev/vtChecker
+- https://github.com/accessolutions/WebAccessForNVDA
 - `webRotor` Web Rotor
+- `xBlock` xBlock
 
-## Windows, Files and Programs
+## Windows, Files and System
 
-File Explorer, launching and switching programs, windows, the system tray and system information.
+File Explorer, programs and windows, the system tray, batteries, networks and system information.
 
+- `TwoFactorAuthenticator` 2Factor Authenticator
 - `AbsoluteFileAndFolder` AbsoluteFileAndFolder
 - `AbsoluteWindows` AbsoluteWindows
-- `win11_access` Accessibility enhancement for windows 11
+- https://github.com/weliveiracruz/AccessibilityConect
+- `StayAwake` Accessible StayAwake power management
+- https://github.com/daliana907/monitorSistema
+- `AppleDeviceInfo` Apple Device Info
 - `appOn` appOn
 - `atl_usb_protector` ATL USB Protector
 - `AutoMaximize` Automatically maximize application windows
-- `customNotifications` Custom Notifications
-- `DragHelper` DragHelper
+- `autosleepMode` Autosleep Mode
+- https://github.com/nvda-ru/BackupManager
+- https://github.com/amirniazi-master/batchFileAndTagEditor
+- https://github.com/bastidasaul06-rgb/batteryAlarm
+- https://github.com/vrivrixd/BatteryLevelAnnouncer
+- https://github.com/tsatria03/batteryUtils
+- `batteryChime` BatteryChime
+- https://github.com/addonWorkshop/bitviseHelper
+- https://github.com/liguchi/bluetooth-battery-notifier
+- https://github.com/hamidrehzaey/BluetoothBattery
+- `BlueToothBatteryReport` Bluetooth Battery Report
+- `btBatterytics` BT-Batterytics
+- `chargingNotifier` Charging Notifier
+- https://github.com/addonFactory/CPUMon
+- https://github.com/elham-rashedi/Defender
+- https://github.com/AndhiMardianto/device-monitoring
+- https://github.com/9Peera/driveAssist
+- `everything` Everything
+- `Virtual_explorer` Explorador virtual
 - `favoriteFolders` Favorite folders and files - Register favorite folders and files
-- `inputLock` Input lock
-- `instantAccess` instant Access
+- https://github.com/arielfmeza91/favoritos
+- https://github.com/MiguelBarrazaAr/nvda_file_content_manager
+- https://github.com/rohitkumarrawat2007/focus-start-helper-
+- `HibernateSystem` Hibernate the system with a keyboard shortcut
+- `wifiInfo` Informações da rede
+- https://github.com/elmerbarrientos/Intec_SystemUtilities_NVDA2026
+- `internet_speed_checker` Internet Speed Checker
+- `internetStatus` Internet Status
+- `InternetUsageMonitor` InternetUsageMonitor
+- `IPInfo` IP Info
+- https://github.com/prince18d/ipan
+- `jumpToWindow` Jump to Window
+- `keepAwake` Keep awake
 - `killProcess` Kill Process
+- `landropPlus` Landrop+
+- https://github.com/PurrHare/lenovoHotkeyReporter
+- https://github.com/sappelmueller/anwendungsliste
+- https://github.com/ashu-choudhury/Live-Internet-Speed-Tester-NVDA-addon
+- `lockChime` LockChime
+- `Battery_Check` Monitoreo de batería
+- https://github.com/MehmetAykurt/dosya-arsivim
+- `net_speed_counter` net_speed_counter
+- `networkOptimizer` Network Optimization and Diagnostics
+- https://github.com/michaldziwisz/networkSpeed
+- `networkTools` Network Tools
+- https://github.com/andadapt/network-traffic-announcer-nvda
+- `NVDABatteryReport` NVDA BatteryReport
+- https://github.com/anujj87/NVDAFileMenu
+- `nvdaNetworkStatus` NVDA Network Status
+- `NVDASpeedTest` NVDA SpeedTest
 - `NVIDIAMonitor` NVIDIA Monitor
-- `OpenCmdHere` Open Command Prompt here as Administrator
+- https://github.com/dawidpieper/pinfo
+- https://github.com/davidacm/powerStatusTones
 - `powerbox` PowerBox: Essential Windows Productivity Tools
+- https://github.com/Ninjacoder42/programResourceReporter-nvda-addon
 - `programResourceReporter` Program Resource Reporter
+- `protonVPNAccessibility` ProtonVPN Accessibility
+- `proxy` Proxy support
 - `QuickInfo` Quick Info
+- `random-password-generator` Random Password Generator
 - `resourceMonitor` Resource Monitor
-- `RestartExplorer` Restarts Windows Explorer
-- `sayProductNameAndVersion` Say Product Name and Version
-- `screenshots` screenshots wizard
-- `ShortcutLaunch` ShortcutLaunch
-- `startallback` StartAllBack 無障礙增強
+- https://github.com/ilyapashuk/SoundRestore-Nvda-Addon
+- `Rutas_fav` Rutas favoritas
+- `shortcutLauncher` Shortcut Launcher
+- https://github.com/trypsynth/sleep
+- https://github.com/gvendony/nvda-start-search-fix
 - `systrayList` SysTrayList
 - `taskExplorer` Task Explorer
-- `taskSwitcher` Task Switcher
-- `ricerca_testuale_accesso_digitale` Text Search Accesso Digitale
-- `totalCommanderExtended` Total Commander Extended
+- https://github.com/peterrc87/TCA-SystemUtilities-NVDA-Complemento
+- https://github.com/oasisfan277/text-finder
+- `toolbarsExplorer` ToolbarsExplorer
+- https://github.com/Pates2004/nvda-cleaner
+- `unmute` Unmute Windows audio
+- `v2rayN` v2rayN
+- https://github.com/EdilbertoFonseca/viewNetworks
+- https://github.com/kamalyaser31/nvda-wifi-switcher
+- `WiFiMonitor` WiFiMonitor
 - `winWizard` Win Wizard
-- `windowState` Window State
-- `wintenApps` Windows App Essentials
-- `winMag` Windows Magnifier
+- https://github.com/JoaoDEVWHADS/nvda-win-inspector
+- https://github.com/Hoang-Long2012/WindowsList
 - `windowsOfProcess` WindowsOfProcess
-- `WinTeleport` WinTeleport
-- `xPlorer` xPlorer
+- https://github.com/ruifontes/networkStrenght
+- https://github.com/hxebolax/zBackup-para-NVDA
+- https://github.com/hxebolax/zKeybase-generador-de-enlaces

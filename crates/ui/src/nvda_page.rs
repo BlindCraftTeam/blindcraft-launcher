@@ -92,6 +92,9 @@ struct Row {
     version: String,
     /// Its category in `nvda.md`; empty when the file doesn't list it.
     category: String,
+    /// For a GitHub add-on that the installed NVDA may not run: "not tested with NVDA 2026.3.3",
+    /// or "needs NVDA 2027.1 or newer". (The store's list for that NVDA holds only add-ons it runs.)
+    untested: Option<String>,
     source: Source,
 }
 
@@ -245,6 +248,7 @@ fn rows_of(list: &[Value], categories: &[Category]) -> Vec<Row> {
             let name = text(entry, "displayName").split_whitespace().collect::<Vec<_>>().join(" ");
             Some(Row {
                 category: nvda_list::category_of(categories, &id).unwrap_or_default().to_string(),
+                untested: None,
                 name: if name.is_empty() { id.clone() } else { name },
                 // An email address after the name ("Name <a@b.c>") is left out: it isn't read aloud.
                 publisher: text(entry, "publisher").split('<').next().unwrap_or_default().trim().to_string(),
@@ -264,6 +268,7 @@ fn github_row(
     listed: &blindcraft_core::catalog::ListedRepo,
     release: Result<Option<(blindcraft_core::release::Release, Option<Asset>, bool)>, String>,
     entry: Option<Value>,
+    nvda_version: Option<&str>,
 ) -> Row {
     let repo = listed.repo.clone();
     let (owner, repo_name) = repo.split_once('/').unwrap_or(("", repo.as_str()));
@@ -286,8 +291,33 @@ fn github_row(
         publisher: text("publisher").map_or_else(|| owner.to_string(), |p| p.split('<').next().unwrap_or_default().trim().to_string()),
         version: text("addonVersionName").unwrap_or(version),
         category: category.to_string(),
+        untested: nvda_version.and_then(|v| untested_note(entry.as_ref(), v)),
         source: Source::GitHub { repo, asset, entry, problem },
     }
+}
+
+/// Whether NVDA `nvda_version` (`2026.3.3`) may not run the add-on whose Store-form `entry` this
+/// is, as NVDA decides: it needs a newer NVDA, or it was last tested with an NVDA older than this
+/// NVDA's year's first release (NVDA keeps add-ons working through one year's releases). `None`
+/// when it should run, or when there's no entry to tell.
+fn untested_note(entry: Option<&Value>, nvda_version: &str) -> Option<String> {
+    let entry = entry?;
+    let nvda: Vec<u64> = nvda_version.split('.').map_while(|p| p.trim().parse().ok()).collect();
+    let nvda = [*nvda.first()?, nvda.get(1).copied().unwrap_or(0), nvda.get(2).copied().unwrap_or(0)];
+    let version = |field: &str| {
+        let v = entry.get(field).filter(|v| v.is_object())?;
+        let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+        Some([n("major"), n("minor"), n("patch")])
+    };
+    let short = |v: [u64; 3]| format!("{}.{}.{}", v[0], v[1], v[2]).trim_end_matches(".0").to_string();
+    if let Some(min) = version("minNVDAVersion")
+        && min > nvda
+    {
+        return Some(format!("needs NVDA {} or newer", short(min)));
+    }
+    // A manifest that names no tested version counts as tested with none, as NVDA counts it.
+    let tested = version("lastTestedVersion").unwrap_or([0, 0, 0]);
+    (tested < [nvda[0], 1, 0]).then(|| format!("not tested with NVDA {}", short(nvda)))
 }
 
 /// A description on one paragraph, at most [`DESCRIPTION_CHARS`] long.
@@ -467,6 +497,7 @@ impl NvdaAddons {
                     description: "Not in the launcher's list.".to_string(),
                     version: here.version.clone(),
                     category: String::new(),
+                    untested: None,
                     source: Source::Store(usize::MAX),
                 },
                 Some(here.clone()),
@@ -620,7 +651,7 @@ fn load(client: &Client, fresh: bool) -> Result<Loaded, String> {
                     e.to_string()
                 }),
             };
-            rows.push(github_row(&category.name, listed, release, nvda::github_entry(client, &listed.repo)));
+            rows.push(github_row(&category.name, listed, release, nvda::github_entry(client, &listed.repo), version.as_deref()));
         }
     }
     rows.sort_by_cached_key(|r| r.name.to_lowercase());
@@ -1794,6 +1825,11 @@ fn facts(row: &Row, entry: Option<&Value>, here: Option<&Installed>) -> Vec<Stri
     if let Some(tested) = version("lastTestedVersion") {
         out.push(format!("Tested with NVDA {tested}"));
     }
+    if let Some(note) = &row.untested {
+        let mut chars = note.chars();
+        let note: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+        out.push(format!("{note} on this computer, so NVDA may not run it"));
+    }
     if let Some(licence) = text("license") {
         out.push(format!("Licence: {licence}"));
     }
@@ -1819,10 +1855,14 @@ fn facts(row: &Row, entry: Option<&Value>, here: Option<&Installed>) -> Vec<Stri
 
 /// What an add-on's status says: installed and where it stands, not installed, or why it can't be.
 fn status_text(row: &Row, here: Option<&Installed>) -> String {
-    match (here, &row.source) {
+    let text = match (here, &row.source) {
         (Some(here), _) => installed_text(here),
-        (None, Source::GitHub { problem: Some(problem), .. }) => problem.clone(),
+        (None, Source::GitHub { problem: Some(problem), .. }) => return problem.clone(),
         (None, _) => "Not installed".to_string(),
+    };
+    match &row.untested {
+        Some(note) => format!("{text}, {note}"),
+        None => text,
     }
 }
 
@@ -1925,15 +1965,15 @@ mod tests {
     #[test]
     fn github_add_ons_are_listed_installed_and_updated_by_their_repository() {
         let listed = ListedRepo { repo: "someone/agh-nvda".into(), name: Some("Audio Game Hub".into()) };
-        let row = github_row("Games", &listed, release("v1.2", true), None);
+        let row = github_row("Games", &listed, release("v1.2", true), None, None);
         assert_eq!((row.name.as_str(), row.version.as_str(), row.publisher.as_str()), ("Audio Game Hub", "v1.2", "someone"));
-        let no_file = github_row("Games", &ListedRepo { repo: "a/b".into(), name: None }, release("v3", false), None);
+        let no_file = github_row("Games", &ListedRepo { repo: "a/b".into(), name: None }, release("v3", false), None, None);
         assert!(matches!(&no_file.source, Source::GitHub { problem: Some(p), .. } if p.contains("no .nvda-addon")));
-        let failed = github_row("Games", &ListedRepo { repo: "a/c".into(), name: None }, Err("offline".into()), None);
+        let failed = github_row("Games", &ListedRepo { repo: "a/c".into(), name: None }, Err("offline".into()), None, None);
         assert!(matches!(&failed.source, Source::GitHub { problem: Some(p), .. } if p.contains("offline")));
         // With the catalog's Store-form entry it reads as a store add-on does.
         let store_form = serde_json::json!({ "addonId": "aghub", "displayName": "AGH", "description": "Plays audio games.", "publisher": "Someone <s@x.y>", "addonVersionName": "1.2.0" });
-        let full = github_row("Games", &ListedRepo { repo: "someone/agh-nvda".into(), name: None }, release("v1.2", true), Some(store_form));
+        let full = github_row("Games", &ListedRepo { repo: "someone/agh-nvda".into(), name: None }, release("v1.2", true), Some(store_form), None);
         assert_eq!(
             (full.name.as_str(), full.description.as_str(), full.publisher.as_str(), full.version.as_str(), full.id.as_str()),
             ("AGH", "Plays audio games.", "Someone", "1.2.0", "aghub")
@@ -1957,5 +1997,25 @@ mod tests {
         page.category.clear();
         assert_eq!(page.shown().len(), 1);
         assert!(page.not_listed().is_empty(), "it isn't also shown as not listed");
+    }
+
+    #[test]
+    fn github_add_ons_older_than_this_nvda_are_marked() {
+        let v = |a: u64, b: u64| serde_json::json!({ "major": a, "minor": b, "patch": 0 });
+        let form = |min: Value, tested: Value| serde_json::json!({ "addonId": "x", "minNVDAVersion": min, "lastTestedVersion": tested });
+        let note = |e: Value, nvda: &str| untested_note(Some(&e), nvda);
+        assert_eq!(note(form(v(2024, 1), v(2026, 1)), "2026.3.3"), None);
+        assert_eq!(note(form(v(2024, 1), v(2027, 1)), "2026.3.3"), None);
+        assert_eq!(note(form(v(2019, 3), v(2025, 4)), "2026.3.3").as_deref(), Some("not tested with NVDA 2026.3.3"));
+        assert_eq!(note(form(v(2027, 1), v(2027, 1)), "2026.3.3").as_deref(), Some("needs NVDA 2027.1 or newer"));
+        assert_eq!(note(serde_json::json!({ "addonId": "x" }), "2026.1").as_deref(), Some("not tested with NVDA 2026.1"));
+        assert_eq!(untested_note(None, "2026.3.3"), None, "nothing to tell without the catalog's entry");
+
+        let old = github_row("Games", &ListedRepo { repo: "a/old".into(), name: None }, release("v1", true), Some(form(v(2019, 3), v(2024, 1))), Some("2026.3.3"));
+        assert_eq!(status_text(&old, None), "Not installed, not tested with NVDA 2026.3.3");
+        assert_eq!(status_text(&old, Some(&installed("x", "1.0"))), "Installed 1.0, not tested with NVDA 2026.3.3");
+        assert!(facts(&old, None, None).iter().any(|f| f == "Not tested with NVDA 2026.3.3 on this computer, so NVDA may not run it"));
+        let unknown = github_row("Games", &ListedRepo { repo: "a/old".into(), name: None }, release("v1", true), Some(form(v(2019, 3), v(2024, 1))), None);
+        assert_eq!(status_text(&unknown, None), "Not installed", "no NVDA found, nothing to compare");
     }
 }

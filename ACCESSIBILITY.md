@@ -61,6 +61,7 @@ BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG)
 
 **NVDA add-ons**
 - The NVDA page lists the NVDA Add-on Store's add-ons and add-ons from GitHub, by category, as a list, a table or cards, and works like the Apps page: details, sorting, a "More actions" menu, Check for updates and Update all.
+- A GitHub add-on that wasn't tested with the NVDA on the computer says so in words wherever its state is read ("not installed, not tested with NVDA 2026.3.3"), and its details say NVDA may not run it.
 - Install, Update and Remove say which add-on they act on. Remove asks first, with "Keep" focused. While NVDA runs, changes wait for its restart, and the page offers "Restart NVDA now".
 - Without NVDA on the computer, each add-on has a Download button that saves its file to the Downloads folder.
 

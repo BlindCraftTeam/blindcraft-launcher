@@ -279,6 +279,56 @@ impl Client {
         }
     }
 
+    /// The builder records the reply for a GitHub address that it worked out another way (from
+    /// GitHub's GraphQL API, or from the last catalog), as if it had asked for it: `None` for
+    /// "not found".
+    pub fn record_reply(&self, url: &str, body: Option<String>) {
+        if let Some(r) = &self.recording
+            && let Ok(mut m) = r.replies.lock()
+        {
+            m.insert(url.to_string(), body);
+        }
+    }
+
+    /// The builder asks GitHub's GraphQL API `query` with its token, and gets the reply's text.
+    /// Not recorded: the launcher never asks this itself.
+    pub fn graphql(&self, query: &str) -> Result<String, HttpError> {
+        let Some(token) = self.recording.as_ref().and_then(|r| r.token.as_deref()) else {
+            return Err(HttpError::Body("GitHub's GraphQL API needs a token".into()));
+        };
+        let body = serde_json::json!({ "query": query }).to_string();
+        log::line(format!("github: POST https://api.github.com/graphql, {} bytes", body.len()));
+        let response = self
+            .api
+            .post("https://api.github.com/graphql")
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .send_string(&body)
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => HttpError::Status(code),
+                ureq::Error::Transport(t) => HttpError::Network(t.to_string()),
+            })?;
+        let mut text = String::new();
+        response.into_reader().take(64 * 1024 * 1024).read_to_string(&mut text).map_err(|e| HttpError::Body(e.to_string()))?;
+        Ok(text)
+    }
+
+    /// Bytes `start..=end` of the file at `url` (an HTTP range request). A server that answers
+    /// with the whole file instead is an error, so nothing large is downloaded by mistake.
+    pub fn fetch_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, HttpError> {
+        let response = self.files.get(url).set("Range", &format!("bytes={start}-{end}")).call().map_err(|e| match e {
+            ureq::Error::Status(404, _) => HttpError::NotFound,
+            ureq::Error::Status(code, _) => HttpError::Status(code),
+            ureq::Error::Transport(t) => HttpError::Network(t.to_string()),
+        })?;
+        if response.status() != 206 {
+            return Err(HttpError::Body(format!("the server sent the whole file ({}), not the part asked for", response.status())));
+        }
+        let mut bytes = Vec::new();
+        response.into_reader().take(end - start + 1).read_to_end(&mut bytes).map_err(|e| HttpError::Body(e.to_string()))?;
+        Ok(bytes)
+    }
+
     /// The builder's extras.
     pub fn recorded_extras(&self) -> std::collections::BTreeMap<String, String> {
         self.recording.as_ref().and_then(|r| r.extras.lock().ok().map(|m| m.clone())).unwrap_or_default()
@@ -400,7 +450,7 @@ impl Client {
             Some(None) => Err(HttpError::NotFound),
             None => {
                 log::line(format!("catalog: {url} isn't in the catalog"));
-                Err(HttpError::Body("this isn't in the launcher's list from GitHub yet; the list is updated every 30 minutes".into()))
+                Err(HttpError::Body("this isn't in the launcher's list from GitHub yet; the list is updated every 3 hours".into()))
             }
         })
     }

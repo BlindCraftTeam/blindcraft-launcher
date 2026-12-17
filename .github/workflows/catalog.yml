@@ -1,7 +1,7 @@
 # Builds catalog.json, everything BlindCraft Launcher shows from GitHub, with copies of the apps'
 # icons and README pictures, and puts them on the `catalog` branch, where every launcher reads it (one small request, answered "not changed"
 # most of the time) instead of asking GitHub's API itself.
-# - Every 30 minutes, for new releases.
+# - Every 3 hours, for new releases.
 # - When apps.md, nvda.md or announcements.json changes on main, so a new app or add-on shows
 #   in a minute or two.
 # - When a launcher release is published, so launchers see their update.
@@ -12,7 +12,7 @@ name: Catalog
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '17 */3 * * *'
   push:
     branches: [main]
     paths: ['apps.md', 'nvda.md', 'announcements.json']
@@ -33,7 +33,7 @@ env:
 jobs:
   catalog:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4

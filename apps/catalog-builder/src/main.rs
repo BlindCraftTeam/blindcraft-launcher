@@ -15,17 +15,19 @@
 //! launcher's own releases, the announcements, `nvda.md`, and each GitHub add-on's latest release.
 //! For each GitHub add-on it also reads the add-on file's `manifest.ini` and the repository's
 //! licence, and writes an entry in the NVDA Add-on Store's form, so the launcher shows a GitHub
-//! add-on as it shows a store add-on.
+//! add-on as it shows a store add-on. The add-ons are asked about in batches, and an add-on file
+//! that hasn't changed since the last catalog isn't read again (see the `addons` module).
 //! Any request that fails (other than "not found") stops it without writing, so a half-built
 //! catalog is never published.
 
+mod addons;
+
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
 
 use blindcraft_core::{catalog, markdown, nvda_list};
 use blindcraft_native::github::{self, Check};
 use blindcraft_native::http::{CatalogFile, Client};
-use blindcraft_native::{download, log, nvda};
+use blindcraft_native::{log, nvda};
 
 /// A picture larger than this isn't copied (the launcher shows its description instead).
 const MAX_PICTURE_BYTES: u64 = 12 * 1024 * 1024;
@@ -67,41 +69,24 @@ fn main() -> ExitCode {
     let _ = client.get_api(catalog::ANNOUNCEMENTS_URL);
 
     // NVDA add-ons: nvda.md and each GitHub add-on's latest release.
-    let categories = nvda_list::parse(&nvda::category_text(&client));
+    // `NVDA_LIST_FILE` names a local nvda.md to try (the catalog made that way isn't for publishing).
+    let list = match std::env::var("NVDA_LIST_FILE").ok().filter(|p| !p.trim().is_empty()) {
+        Some(path) => match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                log::line(format!("builder: {path}: {e}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        None => nvda::category_text(&client),
+    };
+    let categories = nvda_list::parse(&list);
     let repos: Vec<String> = categories.iter().flat_map(|c| c.repos.iter().map(|r| r.repo.clone())).collect();
     log::line(format!("builder: nvda.md lists {} GitHub add-ons", repos.len()));
     let addons = std::env::temp_dir().join(format!("catalog-builder-addons-{}", std::process::id()));
-    for repo in &repos {
-        let Ok(Some((release, Some(asset), _))) = nvda::github_release(&client, repo) else { continue };
-        // The add-on file's manifest says what the store would: read it from the file itself,
-        // checked against its SHA-256.
-        let manifest = match download::download(&client, &asset, &addons, &AtomicBool::new(false), |_, _| {}) {
-            Ok(file) => {
-                let m = nvda::bundle_manifest(&file);
-                let _ = std::fs::remove_file(&file);
-                m
-            }
-            Err(e) => {
-                log::line(format!("builder: {repo}: {} not downloaded: {e}", asset.name));
-                continue;
-            }
-        };
-        let manifest = match manifest {
-            Ok(m) => m,
-            Err(e) => {
-                log::line(format!("builder: {repo}: {e}"));
-                continue;
-            }
-        };
-        let licence = client
-            .get_api(&format!("https://api.github.com/repos/{repo}"))
-            .ok()
-            .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.body).ok())
-            .and_then(|info| info.get("license").and_then(|l| l.get("name")).and_then(|n| n.as_str()).map(str::to_string))
-            .filter(|l| l != "Other");
-        let entry = nvda::github_entry_from(repo, &release, &asset, &manifest, licence.as_deref());
-        log::line(format!("builder: {repo}: {} {} by {}", manifest.summary, manifest.version, manifest.author));
-        client.record_extra(&format!("nvda-entry:{repo}"), entry.to_string());
+    let old = old_catalog(&client);
+    if let Err(e) = addons::record(&client, &repos, old.as_ref(), &addons) {
+        client.record_error(e);
     }
     let _ = std::fs::remove_dir_all(&addons);
 
@@ -152,4 +137,24 @@ fn main() -> ExitCode {
     }
     log::line(format!("builder: wrote {}: {} replies, {} add-on entries, {} pictures, {} bytes", path.display(), file.replies.len(), file.extras.len(), file.pictures.len(), text.len()));
     ExitCode::SUCCESS
+}
+
+/// The catalog now published (or the file `OLD_CATALOG` names), so add-on files that haven't
+/// changed aren't read again. `None` when it can't be read: then every add-on file is read.
+fn old_catalog(client: &Client) -> Option<CatalogFile> {
+    let bytes = match std::env::var("OLD_CATALOG").ok().filter(|p| !p.trim().is_empty()) {
+        Some(path) => std::fs::read(&path).map_err(|e| format!("{path}: {e}")),
+        // Not `fetch`: that would record the catalog in itself.
+        None => client.get_bytes(catalog::CATALOG_URL, 256 * 1024 * 1024).map_err(|e| e.to_string()),
+    };
+    match bytes.map(|b| serde_json::from_slice::<CatalogFile>(&b).map_err(|e| e.to_string())) {
+        Ok(Ok(old)) => {
+            log::line(format!("builder: the last catalog has {} add-on entries", old.extras.len()));
+            Some(old)
+        }
+        Ok(Err(e)) | Err(e) => {
+            log::line(format!("builder: the last catalog wasn't read ({e}); every add-on file is read"));
+            None
+        }
+    }
 }

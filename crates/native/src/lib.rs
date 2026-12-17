@@ -14,6 +14,7 @@ pub mod log;
 pub mod nvda;
 pub mod paths;
 pub mod records;
+pub mod remote_zip;
 pub mod running;
 pub mod shortcut_icon;
 pub mod storage;
