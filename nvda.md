@@ -516,7 +516,7 @@ Speech synthesizers, switching voices and languages, and how NVDA speaks numbers
 - `cedar` Cedar
 - `charDescMerge` Char Desc Merge
 - `contextualPronunciation` Context-aware pronunciation normalization
-- [DecTalk for NVDA](https://github.com/alexoloopios/dectalk-nvda)
+- [DecTalk TTS](https://github.com/alexoloopios/dectalk-nvda)
 - `dengjen_neural_voices` Dengjen Neural Voices
 - `dialingo` Dialingo
 - `DictionaryDisplayLite` DictionaryManager
@@ -525,12 +525,13 @@ Speech synthesizers, switching voices and languages, and how NVDA speaks numbers
 - `enhancedLanguageDetection` Enhanced Language Detection
 - `enhanced_symbol_cycler` Enhanced Symbol Cycler
 - `espeakSilenceRawEmoji` eSpeak NG: Silence Raw Emoji
+- [Edge TTS](https://github.com/timonvanhasselt/EdgeTTSreader-NVDA-addon)
 - `fastRead` FastRead
 - `festival` Festival Speech Synthesis System
 - `globalSonicPitch` Global Sonic Pitch
 - `googleTtsForNvda` Google TTS For NVDA
 - `Hear2ReadNG` Hear2Read Indic Speech Synthesizer
-- [NVDA IBMTTS Driver](https://github.com/davidacm/NVDA-IBMTTS-Driver)
+- [IBM TTS](https://github.com/davidacm/NVDA-IBMTTS-Driver)
 - `LangDetectSpeech` LangDetectSpeech
 - `deltaTalk` MicroPower DeltaTalk TTS
 - `numberLanguage` Number Language
@@ -553,6 +554,7 @@ Speech synthesizers, switching voices and languages, and how NVDA speaks numbers
 - `voiceSwitcher` Voice Switcher
 - `voiceToggle` VoiceToggle
 - `vozNativaDoDosvox` Voz nativa do DOSVOX
+- https://github.com/ShotgunSpoon/Wintalker
 - `WorldVoice` WorldVoice
 
 ## Web Browsing
