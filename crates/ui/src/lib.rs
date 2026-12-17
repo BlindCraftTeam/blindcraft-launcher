@@ -14,6 +14,7 @@ mod details;
 mod dialogs;
 mod fonts;
 mod keys;
+mod list_view;
 mod nvda_page;
 pub mod icon;
 mod icons;

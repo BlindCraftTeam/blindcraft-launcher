@@ -438,21 +438,20 @@ impl LauncherApp {
             self.view_square(ui);
     }
 
-    /// The View square: one click moves Table → Small → Medium → Large → Table; a right click
-    /// lists every view.
-    /// The View menu button: Small, Medium or Large cards, or the table.
+    /// The View menu button: the list, the table, or Small, Medium or Large cards.
     fn view_square(&mut self, ui: &mut Ui) {
         let view = self.settings.view;
         let glyph = match view {
-            View::Table => "list",
+            View::List => "list",
+            View::Table => "table",
             View::Small => "grid-3x3",
             View::Medium => "layout-grid",
             View::Large => "square",
         };
-        let choices: Vec<(View, &str)> = [View::Small, View::Medium, View::Large, View::Table].into_iter().map(|v| (v, v.label())).collect();
+        let choices: Vec<(View, &str)> = View::ALL.into_iter().map(|v| (v, v.label())).collect();
         if let Some(choice) = widgets::view_menu(ui, glyph, view, &choices) {
             self.settings.view = choice;
-            if choice != View::Table {
+            if choice.is_cards() {
                 self.settings.card_size = choice;
             }
             self.save_settings();
@@ -466,17 +465,13 @@ impl LauncherApp {
         let sort = self.settings.sort;
         ui.scope(|ui| {
             widgets::dropdown_style(ui);
-            let response = egui::ComboBox::from_id_salt("sort")
-                .selected_text(RichText::new(sort.label()).size(13.0))
-                .width(170.0)
-                .show_ui(ui, |ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for choice in Sort::ALL {
-                        let r = crate::widgets::option(ui, &mut self.settings.sort, choice, choice.label());
-                        crate::a11y::focus_ring(ui, &r);
-                    }
-                })
-                .response;
+            let response = widgets::dropdown(ui, "sort", |c| c.selected_text(RichText::new(sort.label()).size(13.0)).width(170.0), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                for choice in Sort::ALL {
+                    let r = crate::widgets::option(ui, &mut self.settings.sort, choice, choice.label());
+                    crate::a11y::focus_ring(ui, &r);
+                }
+            });
             let name = format!("{}, Sort", sort.label());
             response.widget_info(|| {
                 let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name);

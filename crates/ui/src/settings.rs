@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// How the apps are shown: cards of three sizes, or a table.
+/// How the apps are shown: a list (as NVDA's Elements List), cards of three sizes, or a table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum View {
     Small,
@@ -12,10 +12,16 @@ pub enum View {
     Medium,
     Large,
     Table,
+    List,
 }
 
 impl View {
-    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Table];
+    pub const ALL: [Self; 5] = [Self::List, Self::Table, Self::Small, Self::Medium, Self::Large];
+
+    /// Whether this is one of the card sizes.
+    pub fn is_cards(self) -> bool {
+        matches!(self, Self::Small | Self::Medium | Self::Large)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -23,6 +29,37 @@ impl View {
             Self::Medium => "Medium cards",
             Self::Large => "Large cards",
             Self::Table => "Table",
+            Self::List => "List",
+        }
+    }
+}
+
+/// How the Fonts and NVDA add-ons pages show their items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PageView {
+    #[default]
+    List,
+    Table,
+    Cards,
+}
+
+impl PageView {
+    pub const ALL: [Self; 3] = [Self::List, Self::Table, Self::Cards];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::List => "List",
+            Self::Table => "Table",
+            Self::Cards => "Cards",
+        }
+    }
+
+    /// The View button's icon.
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Table => "table",
+            Self::Cards => "layout-grid",
         }
     }
 }
@@ -277,13 +314,24 @@ pub struct Settings {
     // ---- fonts ----
     /// Font families marked as favourites on the Fonts page.
     pub font_favourites: BTreeSet<String>,
+    /// How the Fonts page shows the fonts.
+    pub fonts_view: PageView,
+
+    // ---- NVDA add-ons ----
+    /// How the NVDA add-ons page shows the add-ons.
+    pub nvda_view: PageView,
+
+    /// The list view has been made the Apps page's view once, for a file from before it (whose
+    /// table was the old default). Missing in those files, so false there.
+    #[serde(default)]
+    pub list_view_offered: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            // The table is the default view (the owner, 2026-12-15); cards stay Medium when chosen.
-            view: View::Table,
+            // The list is the default view (the owner, 2026-12-16); cards stay Medium when chosen.
+            view: View::List,
             sort: Sort::default(),
             pinned: Vec::new(),
             hidden: BTreeSet::new(),
@@ -318,6 +366,9 @@ impl Default for Settings {
             read_announcements: BTreeSet::new(),
             dismissed_announcements: BTreeSet::new(),
             font_favourites: BTreeSet::new(),
+            fonts_view: PageView::List,
+            nvda_view: PageView::List,
+            list_view_offered: true,
         }
     }
 }
@@ -332,9 +383,21 @@ impl Settings {
             .and_then(|t| serde_json::from_str::<Self>(&t).ok())
             .map(|mut s| {
                 s.zoom = s.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+                s.offer_list_view();
                 s
             })
             .unwrap_or_default()
+    }
+
+    /// A settings file from before the list view: the table, the old default, becomes the list,
+    /// the new one. Cards someone chose stay.
+    fn offer_list_view(&mut self) {
+        if !self.list_view_offered {
+            if self.view == View::Table {
+                self.view = View::List;
+            }
+            self.list_view_offered = true;
+        }
     }
 
     pub fn save(&self) {
@@ -394,24 +457,26 @@ impl Settings {
         }
     }
 
-    /// The card size: the view, or while the table is on, the size the cards go back to.
+    /// The card size: the view, or while the list or the table is on, the size the cards go
+    /// back to.
     pub fn icon_size(&self) -> View {
-        match self.view {
-            View::Table => match self.card_size {
-                View::Table => View::Medium,
-                size => size,
-            },
-            size => size,
+        if self.view.is_cards() {
+            self.view
+        } else if self.card_size.is_cards() {
+            self.card_size
+        } else {
+            View::Medium
         }
     }
 
-    /// Sets the card size. The table stays on if it is; the cards use the size when they're back.
+    /// Sets the card size. The list or the table stays on if it is; the cards use the size when
+    /// they're back.
     pub fn set_icon_size(&mut self, size: View) {
-        if size == View::Table {
+        if !size.is_cards() {
             return;
         }
         self.card_size = size;
-        if self.view != View::Table {
+        if self.view.is_cards() {
             self.view = size;
         }
     }
@@ -475,7 +540,25 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"zoom":1.5,"keep_in_tray":true,"notify":false}"#).unwrap();
         assert_eq!(s.zoom, 1.5);
         assert!(s.keep_in_tray);
-        // A file with no view chosen gets the default view, the table.
-        assert_eq!(s.view, View::Table);
+        // A file with no view chosen gets the default view, the list.
+        assert_eq!(s.view, View::List);
+        assert_eq!((s.fonts_view, s.nvda_view), (PageView::List, PageView::List));
+    }
+
+    #[test]
+    fn the_old_default_table_becomes_the_list_once() {
+        let mut s: Settings = serde_json::from_str(r#"{"view":"Table"}"#).unwrap();
+        s.offer_list_view();
+        assert_eq!(s.view, View::List, "the table was the old default");
+        s.view = View::Table;
+        s.offer_list_view();
+        assert_eq!(s.view, View::Table, "chosen again after, it stays");
+        let mut s: Settings = serde_json::from_str(r#"{"view":"Large"}"#).unwrap();
+        s.offer_list_view();
+        assert_eq!(s.view, View::Large, "cards someone chose stay");
+        let saved = serde_json::to_string(&Settings::default()).unwrap();
+        let mut s: Settings = serde_json::from_str(&saved.replace("\"view\":\"List\"", "\"view\":\"Table\"")).unwrap();
+        s.offer_list_view();
+        assert_eq!(s.view, View::Table, "a file saved with the list view on offer keeps its table");
     }
 }

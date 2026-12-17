@@ -21,6 +21,8 @@ pub(crate) enum Place {
     Card,
     Row,
     Details,
+    /// Under the list view, acting on the selected app.
+    List,
 }
 
 /// Whether `app` is one of the BlindCraft Team's own (not a project listed in apps.md).
@@ -97,6 +99,11 @@ impl LauncherApp {
             a11y::text(ui, text);
             return;
         }
+        if self.settings.view == View::List {
+            let name = if self.settings.showing_hidden { "Hidden apps" } else { "Apps" };
+            self.app_list(ui, &ids, name);
+            return;
+        }
         let pinned: Vec<String> = ids.iter().filter(|id| self.settings.is_pinned(id) && !self.settings.showing_hidden).cloned().collect();
         let rest: Vec<String> = ids.iter().filter(|id| !pinned.contains(id)).cloned().collect();
         // A table needs room for its columns; in a narrow window the cards stack instead.
@@ -126,6 +133,142 @@ impl LauncherApp {
         } else {
             self.grid(ui, ids, name);
         }
+    }
+
+    /// Where an app stands, as the list view reads it after the name: "pinned, installed, update
+    /// available", "downloading, 40 percent".
+    fn list_state(&self, entry: &AppRelease) -> String {
+        let id = &entry.app.id;
+        let mut words: Vec<String> = Vec::new();
+        if self.settings.is_pinned(id) && !self.settings.showing_hidden {
+            words.push("pinned".into());
+        }
+        match self.jobs.get(id) {
+            Some(Job::Queued) => words.push("waiting to download".into()),
+            Some(Job::Downloading { done, total, .. }) if *total > 0 => words.push(format!("downloading, {:.0} percent", (*done as f64 / *total as f64 * 100.0).floor())),
+            Some(Job::Downloading { .. }) => words.push("downloading".into()),
+            Some(Job::Paused { .. }) => words.push("download paused".into()),
+            Some(Job::Installing { .. }) => words.push("installing".into()),
+            Some(Job::Removing) => words.push("removing".into()),
+            None => {
+                let status = self.status_of(entry);
+                match status {
+                    crate::app::Status::UpdateAvailable => words.push("installed, update available".into()),
+                    crate::app::Status::UpToDate => words.push("installed, up to date".into()),
+                    crate::app::Status::Installed => words.push("installed".into()),
+                    other => words.push(other.words().trim_end_matches('…').to_lowercase()),
+                }
+            }
+        }
+        words.join(", ")
+    }
+
+    /// The list view: one list of the apps, then the selected app's buttons, each with an Alt
+    /// shortcut, its download if one is running, and its latest note.
+    fn app_list(&mut self, ui: &mut Ui, ids: &[String], name: &str) {
+        use crate::list_view::{ListAction, ListItem};
+        let entries: Vec<AppRelease> = ids.iter().filter_map(|id| self.entry(id).cloned()).collect();
+        let items: Vec<ListItem> = entries.iter().map(|e| ListItem::new(e.app.id.clone(), e.app.name.clone(), self.list_state(e))).collect();
+        // Focus sent to one of an app's controls: that app is selected; its details target is
+        // the list itself.
+        let target = match &self.focus {
+            Some(FocusTarget::Details(id) | FocusTarget::Primary(id) | FocusTarget::Menu(id) | FocusTarget::Cancel(id)) if ids.contains(id) => Some(id.clone()),
+            _ => None,
+        };
+        if let Some(id) = &target {
+            self.apps_selected = Some(id.clone());
+        }
+        // The list itself, or one of the app's buttons while the list had focus (a shortcut was
+        // pressed there): focus stays in the list.
+        let take_focus = target.is_some() && (matches!(&self.focus, Some(FocusTarget::Details(_))) || self.apps_list_focused);
+        if take_focus {
+            self.focus = None;
+        }
+        let height = crate::list_view::list_height(ui);
+        let (action, list_focused) = crate::list_view::list_view(ui, "apps", name, &items, &mut self.apps_selected, height, take_focus);
+        self.apps_list_focused = list_focused;
+        let selected = self.apps_selected.clone().and_then(|id| entries.iter().find(|e| e.app.id == id).cloned());
+        if let Some(entry) = &selected {
+            ui.add_space(12.0);
+            let dialog_before = self.dialog.is_some();
+            self.app_list_buttons(ui, entry);
+            // A dialog opened with a shortcut in the list gives focus back to the list.
+            if list_focused && !dialog_before && self.dialog.is_some() {
+                self.dialog_return = Some(FocusTarget::Details(entry.app.id.clone()));
+            }
+            if self.jobs.contains_key(&entry.app.id) {
+                ui.add_space(8.0);
+                let width = ui.available_width().min(480.0);
+                ui.horizontal(|ui| self.transfer_controls(ui, entry, width));
+            }
+            if let Some((text, is_error)) = self.notes.get(&entry.app.id).cloned() {
+                ui.add_space(8.0);
+                if is_error {
+                    a11y::error(ui, &text);
+                } else {
+                    a11y::text(ui, &text);
+                }
+            }
+        }
+        match action {
+            Some(ListAction::Activate(id)) => self.open_details(&id),
+            Some(ListAction::Menu(id)) => self.open_menu_for = Some(id),
+            None => {}
+        }
+    }
+
+    /// The selected app's buttons under the list: Details, then what can be done with it now
+    /// (Open, Update, Install, Download, Remove), then More actions.
+    fn app_list_buttons(&mut self, ui: &mut Ui, entry: &AppRelease) {
+        use crate::list_view::shortcut_button;
+        use crate::widgets::Kind;
+        use egui::Key;
+        let ctx = ui.ctx().clone();
+        let id = entry.app.id.clone();
+        let name = entry.app.name.clone();
+        let status = self.status_of(entry);
+        let busy = self.jobs.contains_key(&id);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            let (_, details) = shortcut_button(ui, "Details", &format!("{name} details"), Key::D, Kind::Secondary);
+            if details {
+                self.open_details(&id);
+            }
+            if status.is_installed() {
+                let (r, open) = shortcut_button(ui, "Open", &format!("Open {name}"), Key::O, Kind::Primary);
+                if status != crate::app::Status::UpdateAvailable {
+                    self.take_focus(&FocusTarget::Primary(id.clone()), &r);
+                }
+                if open {
+                    self.open_app(&id);
+                }
+            }
+            if !busy {
+                match self.primary_action(&ctx, entry, status) {
+                    Some((text, label, key)) => {
+                        let (r, go) = shortcut_button(ui, &text, &label, key, Kind::Primary);
+                        self.take_focus(&FocusTarget::Primary(id.clone()), &r);
+                        if go {
+                            self.list_primary(&ctx, entry, status);
+                        }
+                    }
+                    None if !status.is_installed() => {
+                        let words = status.words();
+                        let r = ui.label(egui::RichText::new(words).color(theme::Tokens::get(ui.ctx()).muted));
+                        a11y::reachable(ui, &r, &format!("{name}: {words}"));
+                    }
+                    None => {}
+                }
+            }
+            if status.is_installed() && !busy {
+                let (_, remove) = shortcut_button(ui, "Remove", &format!("Remove {name}"), Key::R, Kind::Secondary);
+                if remove {
+                    self.dialog = Some(crate::app::Dialog::ConfirmUninstall(id.clone()));
+                    self.dialog_opened = false;
+                }
+            }
+            self.more_menu(ui, entry, Place::List, 0.0);
+        });
     }
 
     pub(crate) fn open_details(&mut self, id: &str) {
@@ -233,12 +376,25 @@ impl LauncherApp {
     pub(crate) fn more_menu(&mut self, ui: &mut Ui, entry: &AppRelease, place: Place, size: f32) {
         let id = entry.app.id.clone();
         let name = entry.app.name.clone();
-        let button = crate::widgets::menu_square(ui, &name, size);
+        let (button, shortcut) = if place == Place::List {
+            crate::list_view::shortcut_button(ui, "More actions", &format!("More actions for {name}"), egui::Key::M, crate::widgets::Kind::Secondary)
+        } else {
+            (crate::widgets::menu_square(ui, &name, size), false)
+        };
         self.take_focus(&FocusTarget::Menu(id.clone()), &button);
         let status = self.status_of(entry);
         let ctx = ui.ctx().clone();
         let popup_id = ui.make_persistent_id(("more-menu", &id));
-        let was_open = egui::Popup::is_id_open(&ctx, popup_id);
+        // Alt+M, or the Applications key or Shift+F10 in the list, opens it as a click does.
+        if (shortcut && !button.clicked()) || self.open_menu_for.as_deref() == Some(id.as_str()) {
+            self.open_menu_for = None;
+            egui::Popup::open_id(&ctx, popup_id);
+            if self.apps_list_focused {
+                self.menu_from_list = Some(id.clone());
+            }
+        }
+        let shown_before = ctx.data(|d| d.get_temp::<bool>(popup_id.with("popup-was-open"))).unwrap_or(false);
+        let was_open = egui::Popup::is_id_open(&ctx, popup_id) && shown_before;
         let mut chosen: Option<MenuAction> = None;
         crate::widgets::menu_popup_id(&button, popup_id, |ui| {
             a11y::region(ui, Role::Menu, &format!("More actions for {name}"));
@@ -304,6 +460,14 @@ impl LauncherApp {
             crate::widgets::menu_separator(ui);
             add(ui, if self.settings.hidden.contains(&id) { "Unhide app" } else { "Hide app" }, MenuAction::Hide);
         });
+        // Opened from the list: closing it goes back to the list.
+        let from_list = self.menu_from_list.as_deref() == Some(id.as_str());
+        if from_list && shown_before && !egui::Popup::is_id_open(&ctx, popup_id) {
+            self.menu_from_list = None;
+            if chosen.is_none() {
+                self.focus = Some(FocusTarget::Details(id.clone()));
+            }
+        }
         let Some(action) = chosen else { return };
         egui::Popup::close_id(&ctx, popup_id);
         let dialog_before = self.dialog.clone();
@@ -365,7 +529,11 @@ impl LauncherApp {
         // Focus goes back to the menu button, unless the item opened a dialog (which gives focus
         // back when it closes) or another page (which takes focus itself), or removed the card.
         if self.dialog == dialog_before && self.screen == screen_before && self.focus.is_none() && self.entry(&id).is_some() {
-            self.focus = Some(FocusTarget::Menu(id));
+            self.focus = Some(if from_list { FocusTarget::Details(id.clone()) } else { FocusTarget::Menu(id.clone()) });
+        }
+        // A dialog it opened gives focus back to the list it came from.
+        if from_list && self.dialog != dialog_before && self.dialog.is_some() {
+            self.dialog_return = Some(FocusTarget::Details(id));
         }
     }
 }

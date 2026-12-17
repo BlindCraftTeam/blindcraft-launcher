@@ -617,6 +617,47 @@ pub fn dropdown_style(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = h;
 }
 
+/// The key that tells [`option`] the list just opened, so it focuses the chosen item.
+fn dropdown_focus_key() -> egui::Id {
+    egui::Id::unique("dropdown-focus-chosen")
+}
+
+/// A dropdown (egui's `ComboBox`, set up by `combo`) with the keys screen reader users expect:
+/// Enter, Space or Alt+Down arrow opens the list on its chosen item; Escape, Alt+Up arrow or
+/// choosing an item closes it, and focus goes back to the dropdown, not to the top of the window.
+/// Its items are drawn with [`option`].
+pub fn dropdown<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    combo: impl FnOnce(egui::ComboBox) -> egui::ComboBox,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Response {
+    // The ids egui's ComboBox gives its button and its list.
+    let id = ui.make_persistent_id(egui::IdSalt::new(&salt));
+    let popup_id = id.with("popup");
+    let ctx = ui.ctx().clone();
+    let was_open = was_open(&ctx, popup_id);
+    if egui::Popup::is_id_open(&ctx, popup_id) {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp)) {
+            egui::Popup::close_id(&ctx, popup_id);
+        }
+    } else if ctx.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)) {
+        egui::Popup::open_id(&ctx, popup_id);
+    }
+    let response = combo(egui::ComboBox::from_id_salt(salt))
+        .show_ui(ui, |ui| {
+            // The first pass of an open list: its chosen item takes focus.
+            ui.ctx().data_mut(|d| d.insert_temp(dropdown_focus_key(), !was_open));
+            let r = contents(ui);
+            ui.ctx().data_mut(|d| d.remove_temp::<bool>(dropdown_focus_key()));
+            r
+        })
+        .response;
+    debug_assert_eq!(response.id, id, "dropdown: egui's ComboBox id changed");
+    focus_back_on_close(&ctx, popup_id, was_open, &response);
+    response
+}
+
 /// An outlined pin square: a solid head and blue outline while pinned (shape, not only colour).
 pub fn pin_button(ui: &mut Ui, pinned: bool, name: &str, size: f32) -> Response {
     let t = Tokens::get(ui.ctx());
@@ -658,6 +699,16 @@ const MENU_PAD_Y: f32 = 8.0;
 pub fn option<V: PartialEq + Clone>(ui: &mut Ui, current: &mut V, value: V, text: impl Into<egui::WidgetText>) -> Response {
     let selected = *current == value;
     let response = ui.selectable_value(current, value, text);
+    // A dropdown's list opens on its chosen item.
+    if selected && ui.ctx().data_mut(|d| d.remove_temp::<bool>(dropdown_focus_key())).unwrap_or(false) {
+        response.request_focus();
+        response.scroll_to_me(None);
+    }
+    // Choosing closes the list, with Enter or Space as with a click (egui closes it only on a
+    // click); [`dropdown`] then puts focus back on the dropdown.
+    if response.clicked() {
+        ui.close();
+    }
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_role(egui::accesskit::Role::ListBoxOption);
         node.clear_toggled();
@@ -709,8 +760,33 @@ pub fn menu_square(ui: &mut Ui, app_name: &str, size: f32) -> Response {
 }
 
 /// [`menu_popup`] with its own popup id, so the caller can tell whether it is open.
+/// When the menu closes, focus goes back to `button` (not to the top of the window).
 pub fn menu_popup_id<R>(button: &Response, id: egui::Id, add_contents: impl FnOnce(&mut Ui) -> R) {
+    let was_open = was_open(&button.ctx, id);
     menu_popup_with(egui::Popup::menu(button).id(id), button, add_contents);
+    focus_back_on_close(&button.ctx, id, was_open, button);
+}
+
+/// Whether popup `id` was open at the end of the last frame (kept by [`focus_back_on_close`]).
+fn was_open(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(id.with("popup-was-open"))).unwrap_or(false)
+}
+
+/// After drawing popup `id` (a menu or a dropdown's list): if it just closed, focus goes back to
+/// `button`, the control that opened it, unless a click outside it closed it (the click's target
+/// keeps focus) or something else already took focus.
+fn focus_back_on_close(ctx: &egui::Context, id: egui::Id, was_open: bool, button: &Response) {
+    let open_now = egui::Popup::is_id_open(ctx, id);
+    if was_open && !open_now {
+        let list = ctx.memory(|m| m.area_rect(id));
+        let outside = |p: egui::Pos2| !button.rect.contains(p) && list.is_none_or(|r| !r.contains(p));
+        let clicked_outside = ctx.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(outside));
+        let focus_elsewhere = ctx.memory(|m| m.focused()).is_some_and(|f| f != button.id && ctx.read_response(f).is_some_and(|r| r.layer_id.id != id));
+        if !clicked_outside && !focus_elsewhere && !button.has_focus() {
+            button.request_focus();
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id.with("popup-was-open"), open_now));
 }
 
 fn menu_popup_with<R>(popup: egui::Popup<'_>, button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {
@@ -865,4 +941,122 @@ pub fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, help: &str) -> Respon
         paint_focus_ring(ui, track, &t);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod dropdown_tests {
+    use super::*;
+
+    const CHOICES: [&str; 3] = ["One", "Two", "Three"];
+
+    /// One dropdown with three choices, run frame by frame with key presses.
+    struct Harness {
+        ctx: egui::Context,
+        value: &'static str,
+        button: egui::Id,
+        items: Vec<(egui::Id, &'static str)>,
+    }
+
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let mut h = Self { ctx: egui::Context::default(), value: "Two", button: egui::Id::NULL, items: Vec::new() };
+            h.frame(vec![]);
+            h.ctx.memory_mut(|m| m.request_focus(h.button));
+            h.frame(vec![]);
+            assert_eq!(h.focused(), Some(h.button), "the dropdown starts with focus");
+            h
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            let mut value = self.value;
+            let mut items = Vec::new();
+            let mut button = egui::Id::NULL;
+            self.ctx
+                .run_ui(input, |ui| {
+                    items.clear();
+                    let shown = value;
+                    let r = dropdown(ui, "test", |c| c.selected_text(shown), |ui| {
+                        for c in CHOICES {
+                            let r = option(ui, &mut value, c, c);
+                            items.push((r.id, c));
+                        }
+                    });
+                    button = r.id;
+                })
+                .drop_without_applying_deltas();
+            self.value = value;
+            self.button = button;
+            if !items.is_empty() {
+                self.items = items;
+            }
+        }
+
+        /// A key press, then a quiet frame for egui to settle.
+        fn press(&mut self, k: egui::Key, modifiers: egui::Modifiers) {
+            self.frame(vec![key(k, modifiers)]);
+            self.frame(vec![]);
+        }
+
+        fn open(&self) -> bool {
+            egui::Popup::is_id_open(&self.ctx, self.button.with("popup"))
+        }
+
+        fn focused(&self) -> Option<egui::Id> {
+            self.ctx.memory(|m| m.focused())
+        }
+
+        fn focused_item(&self) -> Option<&'static str> {
+            let f = self.focused()?;
+            self.items.iter().find(|(id, _)| *id == f).map(|(_, c)| *c)
+        }
+    }
+
+    #[test]
+    fn alt_down_opens_on_the_chosen_item_and_alt_up_closes_back_to_the_box() {
+        let mut h = Harness::new();
+        h.press(egui::Key::ArrowDown, egui::Modifiers::ALT);
+        assert!(h.open(), "Alt+Down opens the list");
+        assert_eq!(h.focused_item(), Some("Two"), "focus is on the chosen item");
+        h.press(egui::Key::ArrowUp, egui::Modifiers::ALT);
+        assert!(!h.open(), "Alt+Up closes the list");
+        assert_eq!(h.focused(), Some(h.button), "focus is back on the dropdown");
+        assert_eq!(h.value, "Two", "nothing was chosen");
+    }
+
+    #[test]
+    fn enter_opens_and_escape_closes_back_to_the_box() {
+        let mut h = Harness::new();
+        h.press(egui::Key::Enter, egui::Modifiers::NONE);
+        assert!(h.open(), "Enter opens the list");
+        assert_eq!(h.focused_item(), Some("Two"), "focus is on the chosen item");
+        h.press(egui::Key::Escape, egui::Modifiers::NONE);
+        assert!(!h.open(), "Escape closes the list");
+        assert_eq!(h.focused(), Some(h.button), "focus is back on the dropdown");
+    }
+
+    #[test]
+    fn choosing_an_item_closes_back_to_the_box() {
+        let mut h = Harness::new();
+        h.press(egui::Key::ArrowDown, egui::Modifiers::ALT);
+        h.press(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        assert_eq!(h.focused_item(), Some("Three"), "Down arrow moves through the list");
+        h.press(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(h.value, "Three", "Enter chooses the item");
+        assert!(!h.open(), "choosing closes the list");
+        assert_eq!(h.focused(), Some(h.button), "focus is back on the dropdown");
+    }
+
+    #[test]
+    fn alt_down_does_nothing_when_the_box_has_no_focus() {
+        let mut h = Harness::new();
+        h.ctx.memory_mut(|m| m.surrender_focus(h.button));
+        h.frame(vec![]);
+        h.press(egui::Key::ArrowDown, egui::Modifiers::ALT);
+        assert!(!h.open(), "only the focused dropdown opens");
+    }
 }

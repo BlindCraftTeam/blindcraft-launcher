@@ -21,12 +21,20 @@ pub(crate) struct Doc {
     ink: egui::Color32,
     strong: egui::Color32,
     muted: egui::Color32,
+    /// Focus goes to the box when it's drawn.
+    focus: bool,
 }
 
 impl Doc {
     pub(crate) fn new(ui: &Ui) -> Self {
         let t = crate::theme::Tokens::get(ui.ctx());
-        Self { text: String::new(), job: egui::text::LayoutJob::default(), links: Vec::new(), body: egui::TextStyle::Body.resolve(ui.style()), ink: t.ink, strong: t.ink_strong, muted: t.muted }
+        Self { text: String::new(), job: egui::text::LayoutJob::default(), links: Vec::new(), body: egui::TextStyle::Body.resolve(ui.style()), ink: t.ink, strong: t.ink_strong, muted: t.muted, focus: false }
+    }
+
+    /// Puts focus on the box when it's drawn, when `yes`.
+    pub(crate) fn focus(mut self, yes: bool) -> Self {
+        self.focus = yes;
+        self
     }
 
     fn push(&mut self, text: &str, font: egui::FontId, color: egui::Color32) {
@@ -145,7 +153,7 @@ impl Doc {
     /// activated.
     pub(crate) fn show(self, ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, name: &str) -> Option<String> {
         let t = crate::theme::Tokens::get(ui.ctx());
-        let Doc { text, job, links, .. } = self;
+        let Doc { text, job, links, focus, .. } = self;
         let mut shown: &str = &text;
         let mut layouter = |ui: &Ui, _: &dyn egui::TextBuffer, wrap: f32| {
             let mut job = job.clone();
@@ -162,8 +170,19 @@ impl Doc {
             .layouter(&mut layouter)
             .show(ui);
         let resp = out.response;
+        // Reached with Tab (or opened with focus in it), the caret starts at the top, so Down
+        // arrow reads from the first line, as NVDA's Add-on Store details do. egui leaves it at
+        // the end.
+        if resp.gained_focus() || focus {
+            let mut state = out.state;
+            state.cursor.set_char_range(Some(egui::text_selection::CCursorRange::one(egui::text::CCursor::new(0))));
+            state.store(ui.ctx(), resp.id);
+        }
         let name = name.to_string();
         ui.ctx().accesskit_node_builder(resp.id, |node| node.set_label(name));
+        if focus {
+            resp.request_focus();
+        }
         if resp.gained_focus() {
             resp.scroll_to_me(None);
         }
@@ -191,3 +210,41 @@ impl Doc {
     }
 }
 
+
+#[cfg(test)]
+mod doc_tests {
+    use super::*;
+
+    /// Tab from a button into a long text box: the caret is at the very start.
+    #[test]
+    fn the_caret_starts_at_the_top_when_tab_reaches_the_box() {
+        let ctx = egui::Context::default();
+        let long: String = (1..=40).map(|n| format!("Line {n} of the details.\n")).collect();
+        // One frame; returns the button's and the text box's ids.
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() };
+            let mut ids = (egui::Id::NULL, egui::Id::NULL);
+            ctx.run_ui(input, |ui| {
+                ids.0 = ui.button("Before").id;
+                ids.1 = ui.scope_id().with(("doc", "test"));
+                let mut doc = Doc::new(ui);
+                doc.para(&long);
+                let _ = doc.show(ui, "test", "Details");
+            })
+            .drop_without_applying_deltas();
+            ids
+        };
+        let (button_id, _) = frame(vec![]);
+        ctx.memory_mut(|m| m.request_focus(button_id));
+        frame(vec![]);
+        let tab = egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(vec![tab]);
+        frame(vec![]);
+        let (_, doc_id) = frame(vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(doc_id), "Tab reaches the text box");
+        let state = egui::text_edit::TextEditState::load(&ctx, doc_id).expect("the box has a state");
+        let range = state.cursor.char_range().expect("the box has a caret");
+        let start = egui::text::CCursor::new(0).index;
+        assert_eq!((range.primary.index, range.secondary.index), (start, start), "the caret is at the start");
+    }
+}

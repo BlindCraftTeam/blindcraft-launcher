@@ -134,7 +134,7 @@ pub(crate) fn picker(ui: &mut Ui, salt: &str, shown: &str, width: f32, label: eg
     let r = ui
         .scope(|ui| {
             widgets::dropdown_style(ui);
-            egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
+            widgets::dropdown(ui, salt, |c| c.selected_text(shown).width(width), choices).labelled_by(label)
         })
         .inner;
     // The row's help is shown under its name, a Tab stop of its own.

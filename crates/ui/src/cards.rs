@@ -127,6 +127,26 @@ impl LauncherApp {
         }
     }
 
+    /// The list view's main button for an app: (visible text, accessible name, its Alt key), or
+    /// None when there's nothing more to do than open it (Open is a button of its own there).
+    pub(crate) fn primary_action(&mut self, ctx: &egui::Context, entry: &AppRelease, status: Status) -> Option<(String, String, egui::Key)> {
+        let action = self.primary_of(ctx, entry, status);
+        let key = match &action {
+            Primary::Install | Primary::InstallHeld(_) => egui::Key::I,
+            Primary::Update(_) => egui::Key::U,
+            Primary::Download => egui::Key::L,
+            Primary::Open | Primary::Unavailable(_) => return None,
+        };
+        let (text, label) = Self::primary_labels(entry, &action);
+        Some((text, label, key))
+    }
+
+    /// Carries out the list view's main button.
+    pub(crate) fn list_primary(&mut self, ctx: &egui::Context, entry: &AppRelease, status: Status) {
+        let action = self.primary_of(ctx, entry, status);
+        self.do_primary(ctx, entry, &action);
+    }
+
     /// "12 MB" (and what kind of file) for an app not installed yet, when its download is known.
     fn download_size(&self, entry: &AppRelease) -> Option<(String, String)> {
         self.choice(entry).filter(|(a, _)| a.size > 0).map(|(a, info)| (human_size(a.size), format!("{}, {}", info.kind, human_size(a.size))))
@@ -142,7 +162,7 @@ impl LauncherApp {
         let (minimum, limit, icon, height) = match self.settings.icon_size() {
             View::Small => (362.0, 7, 52.0, 160.0),
             View::Large => (470.0, 5, if viewport < 460.0 { 64.0 } else { 106.0 }, 196.0),
-            View::Medium | View::Table => (410.0, 6, if viewport < 400.0 { 56.0 } else { 76.0 }, 168.0),
+            View::Medium | View::Table | View::List => (410.0, 6, if viewport < 400.0 { 56.0 } else { 76.0 }, 168.0),
         };
         let icon = if viewport < 360.0 { 52.0 } else { icon };
         let height = height - if theme::Density::get(ui.ctx()).compact { 12.0 } else { 0.0 };

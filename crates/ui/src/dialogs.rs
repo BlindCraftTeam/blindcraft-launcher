@@ -35,6 +35,7 @@ impl LauncherApp {
                 Dialog::Versions(id) => close = self.versions_dialog(ui, id, first),
                 Dialog::LaunchOptions(id) => close = self.launch_options_dialog(ui, id, first),
                 Dialog::NvdaRemove(key) => close = self.nvda_remove_dialog(ui, key, first),
+                Dialog::FontDetails(key) => close = self.font_details_dialog(ui, key, first),
             }
         });
         if modal.should_close() {
@@ -62,6 +63,8 @@ impl LauncherApp {
                     Dialog::Picture { .. } => FocusTarget::Named("details-top".into()),
                     Dialog::Announcements => FocusTarget::Named("Announcements".into()),
                     Dialog::NvdaRemove(key) => FocusTarget::Named(format!("nvda:{key}")),
+                    // Back to the font in the list.
+                    Dialog::FontDetails(key) => FocusTarget::Named(format!("fonttitle:{}", key.split_once('/').map_or(key.as_str(), |(_, f)| f))),
                 });
             }
         }

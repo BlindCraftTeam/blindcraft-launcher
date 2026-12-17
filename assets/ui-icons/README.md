@@ -8,6 +8,9 @@ the `settings` and `bell` icons from [Lucide](https://lucide.dev) (lucide-static
 Feather (MIT, Cole Bemis). The only changes are `stroke="#ffffff"` instead of `currentColor`, so the
 app can tint them to the theme, and the `class` attribute removed.
 
+`table.svg` (the Table view) is Lucide's `table` icon from the same release, drawn as the other view
+icons: a white stroke 1.75 wide.
+
 `apple.svg`, `windows.svg`, `linux.svg` and `freebsd.svg` are from [Simple Icons](https://simpleicons.org/)
 11.10.0 (`https://cdn.jsdelivr.net/npm/simple-icons@11.10.0/icons/<name>.svg`), released under
 [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/11.10.0/LICENSE.md). The root fill is white

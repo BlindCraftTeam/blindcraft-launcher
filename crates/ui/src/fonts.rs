@@ -23,6 +23,7 @@ use blindcraft_native::log;
 
 use crate::a11y;
 use crate::app::{FocusTarget, LauncherApp};
+use crate::settings::PageView;
 use crate::theme;
 use crate::widgets::{self, Kind};
 
@@ -109,8 +110,11 @@ pub(crate) struct Fonts {
     specimen_bytes: usize,
     /// The installed fonts have been marked once; later rescans keep the list on screen.
     marked: bool,
-    /// Rows instead of cards.
-    pub(crate) list_view: bool,
+    /// The font selected in the list view ([`list_key`]).
+    pub(crate) selected: Option<String>,
+    /// The list view had focus last frame: focus sent to the selected font's buttons by an
+    /// action started there (a shortcut) comes back to the list.
+    list_focused: bool,
     /// The preview bar's text (empty for the default sentence) and size in points.
     sample: String,
     size: u16,
@@ -147,8 +151,8 @@ impl Default for Fonts {
             specimens: BTreeSet::new(),
             specimen_bytes: 0,
             marked: false,
-            // The table is the default view (the owner, 2026-12-15).
-            list_view: true,
+            selected: None,
+            list_focused: false,
             sample: String::new(),
             size: 36,
             previews: None,
@@ -584,10 +588,10 @@ impl LauncherApp {
                 return;
             }
             // Every matching font is shown; previews load only for those on screen.
-            if self.fonts.list_view {
-                self.font_rows(ui, &shown, &favourites);
-            } else {
-                self.font_cards(ui, &shown, &favourites);
+            match self.settings.fonts_view {
+                PageView::List => self.font_list(ui, &shown, &favourites),
+                PageView::Table => self.font_rows(ui, &shown, &favourites),
+                PageView::Cards => self.font_cards(ui, &shown, &favourites),
             }
             ui.add_space(24.0);
         });
@@ -673,26 +677,25 @@ impl LauncherApp {
                 widgets::dropdown_style(ui);
                 let categories: BTreeSet<String> = self.fonts.rows.iter().map(|r| r.category.clone()).filter(|c| !c.is_empty()).collect();
                 let shown_text = if self.fonts.category.is_empty() { "All categories".to_string() } else { self.fonts.category.clone() };
-                let r = egui::ComboBox::from_id_salt("font-category")
-                    .selected_text(RichText::new(shown_text).size(13.0))
-                    .show_ui(ui, |ui| {
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                        let r = crate::widgets::option(ui, &mut self.fonts.category, String::new(), "All categories");
+                let r = widgets::dropdown(ui, "font-category", |c| c.selected_text(RichText::new(shown_text).size(13.0)), |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    let r = crate::widgets::option(ui, &mut self.fonts.category, String::new(), "All categories");
+                    a11y::focus_ring(ui, &r);
+                    for c in &categories {
+                        let r = crate::widgets::option(ui, &mut self.fonts.category, c.clone(), c.as_str());
                         a11y::focus_ring(ui, &r);
-                        for c in &categories {
-                            let r = crate::widgets::option(ui, &mut self.fonts.category, c.clone(), c.as_str());
-                            a11y::focus_ring(ui, &r);
-                        }
-                    })
-                    .response;
+                    }
+                });
                 crate::a11y::name(ui, &r, "Category");
                 widgets::paint_focus(ui, &r, &t);
             });
             self.filters_button(ui);
-            let glyph = if self.fonts.list_view { "list" } else { "layout-grid" };
-            if let Some(list) = widgets::view_menu(ui, glyph, self.fonts.list_view, &[(false, "Cards"), (true, "Table")]) {
-                self.fonts.list_view = list;
-                self.set_status(if list { "Fonts as a table." } else { "Fonts as cards." });
+            let view = self.settings.fonts_view;
+            let choices: Vec<(PageView, &str)> = PageView::ALL.into_iter().map(|v| (v, v.label())).collect();
+            if let Some(choice) = widgets::view_menu(ui, view.glyph(), view, &choices) {
+                self.settings.fonts_view = choice;
+                self.save_settings();
+                self.set_status(format!("Fonts as a {}.", choice.label().to_lowercase()).replace("a cards", "cards"));
             }
     }
 
@@ -841,6 +844,135 @@ impl LauncherApp {
 
     fn sample_text(&self) -> String {
         if self.fonts.sample.trim().is_empty() { SPECIMEN_TEXT.to_string() } else { self.fonts.sample.clone() }
+    }
+
+    /// The list view: one list of the fonts ("Roboto, favorite, installed"), then the selected
+    /// font's buttons (Install or Remove, Favorite, Details, each with an Alt shortcut) and its
+    /// details in a read-only text box, with its preview. Fonts have no details page: Enter and
+    /// Alt+D go to the details box.
+    fn font_list(&mut self, ui: &mut Ui, shown: &[usize], favourites: &BTreeSet<String>) {
+        use crate::list_view::{shortcut_button, ListAction, ListItem};
+        use egui::Key;
+        let busy = self.fonts.job.as_ref().map(|(f, w, _)| (f.clone(), *w));
+        let items: Vec<ListItem> = shown
+            .iter()
+            .map(|&i| {
+                let row = &self.fonts.rows[i];
+                let mut state: Vec<&str> = Vec::new();
+                if favourites.contains(&row.family) {
+                    state.push("favorite");
+                }
+                state.push(match &busy {
+                    Some((f, Work::Install)) if f == &row.family => "installing",
+                    Some((f, Work::Remove)) if f == &row.family => "removing",
+                    _ if row.in_store || row.installed || row.source_id.is_empty() => "installed",
+                    _ => "not installed",
+                });
+                ListItem::new(list_key(row), row.family.clone(), state.join(", "))
+            })
+            .collect();
+        // Focus sent to one of a font's controls: that font is selected. Its name means the list.
+        let mut take_focus = false;
+        if let Some(FocusTarget::Named(n)) = self.focus.clone()
+            && let Some((kind, family)) = n.split_once(':')
+            && matches!(kind, "font" | "fontfav" | "fonttitle" | "fontdetails")
+            && let Some(&i) = shown.iter().find(|&&i| self.fonts.rows[i].family.eq_ignore_ascii_case(family))
+        {
+            self.fonts.selected = Some(list_key(&self.fonts.rows[i]));
+            // Its name means the list; its buttons too, while the list had focus (a shortcut
+            // pressed there, or a job it started finishing).
+            if kind == "fonttitle" || (self.fonts.list_focused && matches!(kind, "font" | "fontfav")) {
+                take_focus = true;
+                self.focus = None;
+            }
+        }
+        let height = crate::list_view::list_height(ui);
+        let (action, list_focused) = crate::list_view::list_view(ui, "fonts", "Fonts", &items, &mut self.fonts.selected, height, take_focus);
+        self.fonts.list_focused = list_focused;
+        let Some(&i) = shown.iter().find(|&&i| self.fonts.selected.as_deref() == Some(list_key(&self.fonts.rows[i]).as_str())) else { return };
+        let row = self.fonts.rows[i].clone();
+        let mut details = matches!(action, Some(ListAction::Activate(_)));
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            let target = FocusTarget::Named(format!("font:{}", row.family));
+            let other_job = busy.is_some();
+            if let Some((family, work)) = &busy
+                && family == &row.family
+            {
+                // The button stays while it works, so focus stays on it (2.4.3).
+                let text = if *work == Work::Install { "Installing…" } else { "Removing…" };
+                let r = widgets::labelled_button(ui, text, &format!("{text} {}", row.family), Kind::Secondary, 0.0);
+                ui.ctx().accesskit_node_builder(r.id, |node| node.set_busy());
+                self.take_focus(&target, &r);
+            } else if row.in_store {
+                let (r, remove) = ui.add_enabled_ui(!other_job, |ui| shortcut_button(ui, "Remove", &format!("Remove {}", row.family), Key::R, Kind::Secondary)).inner;
+                self.take_focus(&target, &r);
+                if remove {
+                    self.fonts.start(&row, Work::Remove, ui.ctx());
+                    self.set_status(format!("Removing {}.", row.family));
+                }
+            } else if !(row.installed || row.source_id.is_empty()) {
+                let downloads = self.fonts.downloads_allowed();
+                let enabled = downloads && !other_job && self.fonts.index.is_some();
+                let (r, install) = ui.add_enabled_ui(enabled, |ui| shortcut_button(ui, "Install", &format!("Install {}", row.family), Key::I, Kind::Primary)).inner;
+                if !downloads {
+                    a11y::describe(ui, &r, "Alt+I. Font downloads are turned off in Settings, Fonts.");
+                }
+                self.take_focus(&target, &r);
+                if install {
+                    self.fonts.start(&row, Work::Install, ui.ctx());
+                    self.set_status(format!("Installing {}.", row.family));
+                }
+            }
+            let favourite = favourites.contains(&row.family);
+            let text = if favourite { "Remove from Favorites" } else { "Add to Favorites" };
+            let (r, star) = shortcut_button(ui, text, &format!("{text}, {}", row.family), Key::F, Kind::Secondary);
+            self.take_focus(&FocusTarget::Named(format!("fontfav:{}", row.family)), &r);
+            if star {
+                if favourite {
+                    self.settings.font_favourites.remove(&row.family);
+                    self.set_status(format!("{} removed from Favorites.", row.family));
+                } else {
+                    self.settings.font_favourites.insert(row.family.clone());
+                    self.set_status(format!("{} added to Favorites.", row.family));
+                }
+                self.save_settings();
+            }
+            let (_, pressed) = shortcut_button(ui, "Details", &format!("{} details", row.family), Key::D, Kind::Secondary);
+            details |= pressed;
+        });
+        // Enter or Alt+D: the font's details in a dialog; closing it comes back to the list.
+        if details {
+            self.dialog = Some(crate::app::Dialog::FontDetails(list_key(&row)));
+            self.dialog_opened = false;
+            self.dialog_return = Some(FocusTarget::Named(format!("fonttitle:{}", row.family)));
+        }
+    }
+
+    /// A font's details: a read-only text box the arrows read (as NVDA's Add-on Store shows an
+    /// add-on's), with focus in it, then the preview in the font itself, then Close.
+    pub(crate) fn font_details_dialog(&mut self, ui: &mut Ui, key: &str, first: bool) -> bool {
+        let Some(row) = self.fonts.rows.iter().find(|r| list_key(r) == key).cloned() else { return true };
+        let title = format!("{} details", row.family);
+        a11y::name_container(ui, &title);
+        a11y::heading(ui, &title, 2);
+        let mut doc = crate::markdown::Doc::new(ui);
+        doc.para(&font_details(&row));
+        doc.para(if row.in_store || row.installed || row.source_id.is_empty() { "Installed." } else { "Not installed." });
+        if !row.scripts.is_empty() {
+            doc.para(&format!("Writing systems: {}", row.scripts.join(", ")));
+        }
+        let _ = doc.focus(first).show(ui, ("font-details", &row.family), &title);
+        // The preview, in the font itself.
+        let t = theme::Tokens::get(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let family = self.fonts.typeface(&ctx, &row);
+        let sample = self.sample_text();
+        let r = ui.add(egui::Label::new(RichText::new(&sample).font(egui::FontId::new(f32::from(self.fonts.size), family)).color(t.ink)).wrap());
+        let words = if row.installed { format!("Preview: {sample}, shown in {}", row.family) } else { format!("Preview: {sample}, a preview of {}", row.family) };
+        a11y::reachable(ui, &r, &words);
+        a11y::button(ui, "Close", "").clicked()
     }
 
     /// Cards, two or more across: the sample in the font's own typeface, a star, then the name,
@@ -1244,6 +1376,11 @@ impl LauncherApp {
 }
 
 /// "sans serif · 4 styles · Variable · Google Fonts · By Erik Kennedy · SIL Open Font License · 1.2 MB"
+/// A font's key in the list view: its source and family (a family can come from two sources).
+fn list_key(row: &Row) -> String {
+    format!("{}/{}", row.source_id, row.family)
+}
+
 fn font_details(row: &Row) -> String {
     let mut details = Vec::new();
     if !row.category.is_empty() {
@@ -1272,20 +1409,16 @@ fn combo(ui: &mut Ui, label: &str, all: &str, value: &mut String, options: impl 
     let options: Vec<(String, String)> = options.collect();
     let shown = options.iter().find(|(v, _)| v == value).map_or(all.to_string(), |(_, l)| l.clone());
     let heading = ui.label(RichText::new(label).size(11.0).color(t.muted));
-    let response = egui::ComboBox::from_id_salt(("font-filter", label))
-        .selected_text(RichText::new(shown).size(12.0))
-        .width(ui.available_width())
-        .height(260.0)
-        .show_ui(ui, |ui| {
-            let r = crate::widgets::option(ui, value, String::new(), all);
+    let width = ui.available_width();
+    let response = crate::widgets::dropdown(ui, ("font-filter", label), |c| c.selected_text(RichText::new(shown).size(12.0)).width(width).height(260.0), |ui| {
+        let r = crate::widgets::option(ui, value, String::new(), all);
+        a11y::focus_ring(ui, &r);
+        for (v, l) in &options {
+            let r = crate::widgets::option(ui, value, v.clone(), l.as_str());
             a11y::focus_ring(ui, &r);
-            for (v, l) in &options {
-                let r = crate::widgets::option(ui, value, v.clone(), l.as_str());
-                a11y::focus_ring(ui, &r);
-            }
-        })
-        .response
-        .labelled_by(heading.id);
+        }
+    })
+    .labelled_by(heading.id);
     a11y::focus_ring(ui, &response);
 }
 

@@ -151,6 +151,8 @@ pub(crate) enum Dialog {
     LaunchOptions(String),
     /// "Remove X?" for an NVDA add-on, by its key.
     NvdaRemove(String),
+    /// A font's details, by its list key (source and family).
+    FontDetails(String),
 }
 
 /// Where keyboard focus goes next, after a step changes what's on screen.
@@ -190,6 +192,16 @@ pub struct LauncherApp {
     /// The window title last set: it names the page or screen shown (2.4.2).
     pub(crate) window_title: String,
     pub(crate) focus: Option<FocusTarget>,
+    /// The app selected in the Apps page's list view.
+    pub(crate) apps_selected: Option<String>,
+    /// An app whose "More actions" menu is to open (asked for from the list view).
+    pub(crate) open_menu_for: Option<String>,
+    /// The Apps list had focus last frame: focus sent to the selected app's buttons by an action
+    /// started there (a shortcut) comes back to the list.
+    pub(crate) apps_list_focused: bool,
+    /// The app (or NVDA add-on) whose "More actions" menu was opened from its list: focus goes
+    /// back to the list when it closes.
+    pub(crate) menu_from_list: Option<String>,
     pub(crate) search: String,
     pub(crate) search_changed: Option<Instant>,
     /// Updates already announced, so a later check doesn't repeat them.
@@ -280,6 +292,10 @@ impl LauncherApp {
             focus_frames: 0,
             window_title: String::new(),
             focus: None,
+            apps_selected: None,
+            open_menu_for: None,
+            apps_list_focused: false,
+            menu_from_list: None,
             search: String::new(),
             search_changed: None,
             announced: Vec::new(),

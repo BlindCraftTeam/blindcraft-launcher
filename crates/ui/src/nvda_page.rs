@@ -23,6 +23,7 @@ use blindcraft_native::nvda::{self, Fetched, Installed, Nvda, Status, When};
 use blindcraft_native::{download, log, paths};
 
 use crate::app::{Dialog, FocusTarget, LauncherApp, Screen};
+use crate::settings::PageView;
 use crate::theme;
 use crate::widgets::{self, Kind};
 
@@ -128,8 +129,11 @@ pub(crate) struct NvdaAddons {
     changed: Option<Instant>,
     /// The row's key, the work and its result.
     job: Option<(String, Work, Receiver<Result<String, String>>)>,
-    /// A table (the default) or cards, as on the Apps and Fonts pages.
-    table_view: bool,
+    /// The add-on selected in the list view (its row key).
+    selected: Option<String>,
+    /// The list view had focus last frame: focus sent to the selected add-on's buttons by an
+    /// action started there (a shortcut, a job finishing, a dialog closing) comes back to it.
+    list_focused: bool,
     /// The order of the add-ons, as the Apps page's column headings and Sort choice set it.
     sort: AddonSort,
     /// Check for updates was pressed: the next read asks the store now, not the saved list.
@@ -150,19 +154,22 @@ pub(crate) struct NvdaAddons {
 enum Where {
     List,
     Panel,
+    /// Under the list view, acting on the selected add-on, each with an Alt shortcut. Its focus
+    /// targets are the table's and cards' (only one view shows at a time).
+    ListView,
 }
 
 impl Where {
     fn action(self, key: &str) -> FocusTarget {
         FocusTarget::Named(match self {
-            Self::List => format!("nvda:{key}"),
+            Self::List | Self::ListView => format!("nvda:{key}"),
             Self::Panel => format!("nvda-panel:{key}"),
         })
     }
 
     fn menu(self, key: &str) -> FocusTarget {
         FocusTarget::Named(match self {
-            Self::List => format!("nvda-menu:{key}"),
+            Self::List | Self::ListView => format!("nvda-menu:{key}"),
             Self::Panel => format!("nvda-panel-menu:{key}"),
         })
     }
@@ -213,7 +220,8 @@ impl Default for NvdaAddons {
             category: String::new(),
             changed: None,
             job: None,
-            table_view: true,
+            selected: None,
+            list_focused: false,
             sort: AddonSort::NameAsc,
             reload: false,
             queue: std::collections::VecDeque::new(),
@@ -771,10 +779,10 @@ impl LauncherApp {
             }
             // Every matching add-on is shown.
             let rows = self.nvda.display_rows(&shown, &extra);
-            if self.nvda.table_view {
-                self.addon_table(ui, &rows);
-            } else {
-                self.addon_cards(ui, &rows);
+            match self.settings.nvda_view {
+                PageView::List => self.addon_list(ui, &rows),
+                PageView::Table => self.addon_table(ui, &rows),
+                PageView::Cards => self.addon_cards(ui, &rows),
             }
             ui.add_space(24.0);
         });
@@ -863,8 +871,9 @@ impl LauncherApp {
             ui.scope_builder(UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Add-on sections"), |ui| {
                 widgets::cells(ui, &mut self.nvda.section, &sections, widgets::toolbar_h(ui));
             });
-            // Cards sort with this box; the table sorts by its column headings (as on Apps).
-            if !self.nvda.table_view {
+            // The list and cards sort with this box; the table sorts by its column headings (as
+            // on Apps).
+            if self.settings.nvda_view != PageView::Table {
                 ui.add_space(12.0);
                 self.nvda_sort_picker(ui);
             }
@@ -892,19 +901,15 @@ impl LauncherApp {
         ui.scope(|ui| {
             widgets::dropdown_style(ui);
             let shown_text = if self.nvda.category.is_empty() { "All categories".to_string() } else { self.nvda.category.clone() };
-            let r = egui::ComboBox::from_id_salt("nvda-category")
-                .selected_text(RichText::new(shown_text).size(13.0))
-                .height(420.0)
-                .show_ui(ui, |ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    let r = crate::widgets::option(ui, &mut self.nvda.category, String::new(), "All categories");
+            let r = widgets::dropdown(ui, "nvda-category", |c| c.selected_text(RichText::new(shown_text).size(13.0)).height(420.0), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                let r = crate::widgets::option(ui, &mut self.nvda.category, String::new(), "All categories");
+                crate::a11y::focus_ring(ui, &r);
+                for c in &categories {
+                    let r = crate::widgets::option(ui, &mut self.nvda.category, c.clone(), c.as_str());
                     crate::a11y::focus_ring(ui, &r);
-                    for c in &categories {
-                        let r = crate::widgets::option(ui, &mut self.nvda.category, c.clone(), c.as_str());
-                        crate::a11y::focus_ring(ui, &r);
-                    }
-                })
-                .response;
+                }
+            });
             crate::a11y::name(ui, &r, "Category");
             widgets::paint_focus(ui, &r, &t);
         });
@@ -947,10 +952,12 @@ impl LauncherApp {
             }
         });
         ui.add_space(8.0);
-        let glyph = if self.nvda.table_view { "list" } else { "layout-grid" };
-        if let Some(table) = widgets::view_menu(ui, glyph, self.nvda.table_view, &[(false, "Cards"), (true, "Table")]) {
-            self.nvda.table_view = table;
-            self.set_status(if table { "View: table." } else { "View: cards." });
+        let view = self.settings.nvda_view;
+        let choices: Vec<(PageView, &str)> = PageView::ALL.into_iter().map(|v| (v, v.label())).collect();
+        if let Some(choice) = widgets::view_menu(ui, view.glyph(), view, &choices) {
+            self.settings.nvda_view = choice;
+            self.save_settings();
+            self.set_status(format!("View: {}.", choice.label().to_lowercase()));
         }
         let used = ui.cursor().left() - start;
         ui.ctx().data_mut(|d| d.insert_temp(width_id, used));
@@ -961,17 +968,13 @@ impl LauncherApp {
         let sort = self.nvda.sort;
         ui.scope(|ui| {
             widgets::dropdown_style(ui);
-            let response = egui::ComboBox::from_id_salt("nvda-sort")
-                .selected_text(RichText::new(sort.label()).size(13.0))
-                .width(160.0)
-                .show_ui(ui, |ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for choice in [AddonSort::NameAsc, AddonSort::NameDesc, AddonSort::Newest] {
-                        let r = crate::widgets::option(ui, &mut self.nvda.sort, choice, choice.label());
-                        crate::a11y::focus_ring(ui, &r);
-                    }
-                })
-                .response;
+            let response = widgets::dropdown(ui, "nvda-sort", |c| c.selected_text(RichText::new(sort.label()).size(13.0)).width(160.0), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                for choice in [AddonSort::NameAsc, AddonSort::NameDesc, AddonSort::Newest] {
+                    let r = crate::widgets::option(ui, &mut self.nvda.sort, choice, choice.label());
+                    crate::a11y::focus_ring(ui, &r);
+                }
+            });
             let name = format!("{}, Sort", sort.label());
             response.widget_info(|| {
                 let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name);
@@ -1268,6 +1271,18 @@ impl LauncherApp {
         let key = row.key();
         let target = place.action(&key);
         let width = 84.0;
+        // Under the list view each button has an Alt shortcut, said as its description.
+        let list = place == Where::ListView;
+        let button = |ui: &mut Ui, text: &str, name: &str, shortcut: egui::Key, kind: Kind| -> (egui::Response, bool) {
+            if list {
+                let kind = if kind == Kind::TableUpdate { Kind::Primary } else { kind };
+                crate::list_view::shortcut_button(ui, text, name, shortcut, kind)
+            } else {
+                let r = widgets::labelled_button(ui, text, name, kind, width);
+                let clicked = r.clicked();
+                (r, clicked)
+            }
+        };
         if let Some((_, work, _)) = self.nvda.job.as_ref().filter(|(k, _, _)| k.eq_ignore_ascii_case(&key)) {
             // The button stays where it was while it works, so focus stays on it (2.4.3); the
             // status line says when it's done.
@@ -1288,19 +1303,20 @@ impl LauncherApp {
             None if !nvda_here => {
                 // NVDA isn't installed here: the add-on can be downloaded, to install elsewhere.
                 if installable {
-                    let r = widgets::labelled_button(ui, "Download", &format!("Download {}", row.name), Kind::Primary, width);
-                    crate::a11y::describe(ui, &r, "Saves the add-on file to your Downloads folder.");
+                    let (r, go) = button(ui, "Download", &format!("Download {}", row.name), egui::Key::L, Kind::Primary);
+                    let about = "Saves the add-on file to your Downloads folder.";
+                    crate::a11y::describe(ui, &r, &if list { format!("Alt+L. {about}") } else { about.to_string() });
                     self.take_focus(&target, &r);
-                    if r.clicked() {
+                    if go {
                         clicked = Some(Work::Download);
                     }
                 }
             }
             None => {
                 if installable {
-                    let r = widgets::labelled_button(ui, "Install", &format!("Install {}", row.name), Kind::Primary, width);
+                    let (r, go) = button(ui, "Install", &format!("Install {}", row.name), egui::Key::I, Kind::Primary);
                     self.take_focus(&target, &r);
-                    if r.clicked() {
+                    if go {
                         clicked = Some(Work::Install);
                     }
                 }
@@ -1313,17 +1329,17 @@ impl LauncherApp {
                 let update = self.nvda.has_update(row);
                 if update {
                     let label = format!("Update {} to {}", row.name, row.version);
-                    let r = widgets::labelled_button(ui, "Update", &label, Kind::TableUpdate, width);
+                    let (r, go) = button(ui, "Update", &label, egui::Key::U, Kind::TableUpdate);
                     self.take_focus(&target, &r);
-                    if r.clicked() {
+                    if go {
                         clicked = Some(Work::Update);
                     }
                 }
-                let r = widgets::labelled_button(ui, "Remove", &format!("Remove {}", row.name), Kind::Secondary, width);
+                let (r, remove) = button(ui, "Remove", &format!("Remove {}", row.name), egui::Key::R, Kind::Secondary);
                 if !update {
                     self.take_focus(&target, &r);
                 }
-                if r.clicked() {
+                if remove {
                     self.ask_to_remove(&key, place);
                 }
             }
@@ -1333,6 +1349,86 @@ impl LauncherApp {
             self.start_nvda(&ctx, row, work, target);
         }
         self.nvda_more_menu(ui, row, here, place);
+    }
+
+    /// The list view: one list of the add-ons ("DecTalk, installed 2.1, update available"), then
+    /// the selected add-on's buttons, each with an Alt shortcut: Details, Install, Update or
+    /// Download, Remove, and More actions.
+    fn addon_list(&mut self, ui: &mut Ui, rows: &[(Row, Option<Installed>)]) {
+        use crate::list_view::{shortcut_button, ListAction, ListItem};
+        let items: Vec<ListItem> = rows
+            .iter()
+            .map(|(row, here)| {
+                let key = row.key();
+                let state = match self.nvda.job.as_ref().filter(|(k, _, _)| k.eq_ignore_ascii_case(&key)) {
+                    Some((_, work, _)) => work.doing().trim_end_matches('…').to_lowercase(),
+                    None => {
+                        let mut words = status_text(row, here.as_ref());
+                        if here.is_some() && self.nvda.has_update(row) {
+                            words.push_str(", update available");
+                        }
+                        let mut chars = words.chars();
+                        chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default()
+                    }
+                };
+                ListItem::new(key, row.name.clone(), state)
+            })
+            .collect();
+        // Focus sent to one of an add-on's controls: that add-on is selected. Its name or card
+        // means the list.
+        let mut take_focus = false;
+        if let Some(FocusTarget::Named(n)) = self.focus.clone()
+            && let Some((kind, key)) = n.split_once(':')
+            && matches!(kind, "nvda" | "nvda-menu" | "nvda-details")
+            && let Some((row, _)) = rows.iter().find(|(r, _)| r.key().eq_ignore_ascii_case(key))
+        {
+            self.nvda.selected = Some(row.key());
+            if kind == "nvda-details" || self.nvda.list_focused {
+                take_focus = true;
+                self.focus = None;
+            }
+        }
+        let height = crate::list_view::list_height(ui);
+        let (action, list_focused) = crate::list_view::list_view(ui, "nvda", "NVDA add-ons", &items, &mut self.nvda.selected, height, take_focus);
+        self.nvda.list_focused = list_focused;
+
+        let selected = self.nvda.selected.clone();
+        if let Some((row, here)) = rows.iter().find(|(r, _)| selected.as_deref() == Some(r.key().as_str())) {
+            let key = row.key();
+            ui.add_space(12.0);
+            let dialog_before = self.dialog.is_some();
+            let job_before = self.nvda.job_focus.is_some();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                let (_, details) = shortcut_button(ui, "Details", &format!("{} details", row.name), egui::Key::D, Kind::Secondary);
+                if details {
+                    self.open_nvda_details(&key);
+                }
+                self.addon_actions(ui, row, here.as_ref(), Where::ListView);
+            });
+            // Started with a shortcut in the list: focus comes back to the list after a dialog,
+            // and when the job finishes.
+            if list_focused {
+                if !dialog_before && self.dialog.is_some() {
+                    self.dialog_return = Some(details_target(&key));
+                }
+                if !job_before && self.nvda.job_focus.is_some() {
+                    self.nvda.job_focus = Some(details_target(&key));
+                }
+            }
+            let description = row.description.trim();
+            if !description.is_empty() {
+                ui.add_space(8.0);
+                let t = theme::Tokens::get(ui.ctx());
+                let r = ui.add(egui::Label::new(RichText::new(description).color(t.muted)).wrap());
+                crate::a11y::reachable(ui, &r, description);
+            }
+        }
+        match action {
+            Some(ListAction::Activate(key)) => self.open_nvda_details(&key),
+            Some(ListAction::Menu(key)) => self.open_menu_for = Some(key),
+            None => {}
+        }
     }
 
     /// Opens "Remove X?"; focus comes back to the button that asked.
@@ -1367,11 +1463,24 @@ impl LauncherApp {
     fn nvda_more_menu(&mut self, ui: &mut Ui, row: &Row, here: Option<&Installed>, place: Where) {
         let key = row.key();
         let size = theme::control_h(ui);
-        let button = widgets::menu_square(ui, &row.name, size);
+        let (button, shortcut) = if place == Where::ListView {
+            crate::list_view::shortcut_button(ui, "More actions", &format!("More actions for {}", row.name), egui::Key::M, Kind::Secondary)
+        } else {
+            (widgets::menu_square(ui, &row.name, size), false)
+        };
         self.take_focus(&place.menu(&key), &button);
         let ctx = ui.ctx().clone();
         let popup_id = ui.make_persistent_id(("nvda-more-menu", &key));
-        let was_open = egui::Popup::is_id_open(&ctx, popup_id);
+        // Alt+M, or the Applications key or Shift+F10 in the list, opens it as a click does.
+        if place == Where::ListView && ((shortcut && !button.clicked()) || self.open_menu_for.as_deref() == Some(key.as_str())) {
+            self.open_menu_for = None;
+            egui::Popup::open_id(&ctx, popup_id);
+            if self.nvda.list_focused {
+                self.menu_from_list = Some(key.clone());
+            }
+        }
+        let shown_before = ctx.data(|d| d.get_temp::<bool>(popup_id.with("popup-was-open"))).unwrap_or(false);
+        let was_open = egui::Popup::is_id_open(&ctx, popup_id) && shown_before;
         let links = self.nvda.links(row);
         let removable = here.is_some_and(|h| !matches!(h.status, Status::RemoveAtRestart)) && self.nvda.job.as_ref().is_none_or(|(k, _, _)| !k.eq_ignore_ascii_case(&key));
         let mut chosen: Option<MenuChoice> = None;
@@ -1388,7 +1497,7 @@ impl LauncherApp {
                     chosen = Some(choice);
                 }
             };
-            if place == Where::List {
+            if place != Where::Panel {
                 item(ui, "Details", false, MenuChoice::Details);
             }
             for (label, url) in &links {
@@ -1398,15 +1507,25 @@ impl LauncherApp {
                 item(ui, "Remove…", true, MenuChoice::Remove);
             }
         });
+        // Opened from the list: closing it, opening a page or a dialog from it, all go back to
+        // the list.
+        let from_list = self.menu_from_list.as_deref() == Some(key.as_str());
+        if from_list && shown_before && !egui::Popup::is_id_open(&ctx, popup_id) {
+            self.menu_from_list = None;
+            if chosen.is_none() {
+                self.focus = Some(details_target(&key));
+            }
+        }
+        let back = if from_list { details_target(&key) } else { place.menu(&key) };
         match chosen {
             Some(MenuChoice::Details) => self.open_nvda_details(&key),
             Some(MenuChoice::Open(url)) => {
-                self.focus = Some(place.menu(&key));
+                self.focus = Some(back);
                 self.open_target(&url);
             }
             Some(MenuChoice::Remove) => {
                 self.ask_to_remove(&key, place);
-                self.dialog_return = Some(place.menu(&key));
+                self.dialog_return = Some(back);
             }
             None => {}
         }

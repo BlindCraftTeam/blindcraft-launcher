@@ -113,7 +113,7 @@ fn size_label(size: View) -> &'static str {
     match size {
         View::Small => "Small",
         View::Large => "Large",
-        View::Medium | View::Table => "Medium",
+        View::Medium | View::Table | View::List => "Medium",
     }
 }
 
@@ -122,7 +122,7 @@ fn card_icon(size: View) -> f32 {
     match size {
         View::Small => 52.0,
         View::Large => 106.0,
-        View::Medium | View::Table => 76.0,
+        View::Medium | View::Table | View::List => 76.0,
     }
 }
 
@@ -183,15 +183,11 @@ impl LauncherApp {
                 let response = ui
                     .scope(|ui| {
                         widgets::dropdown_style(ui);
-                        egui::ComboBox::from_id_salt("appearance-text-size")
-                            .selected_text(format!("{now}%"))
-                            .width(110.0)
-                            .show_ui(ui, |ui| {
-                                for size in TEXT_SIZES {
-                                    crate::widgets::option(ui, &mut chosen, size, format!("{size}%"));
-                                }
-                            })
-                            .response
+                        widgets::dropdown(ui, "appearance-text-size", |c| c.selected_text(format!("{now}%")).width(110.0), |ui| {
+                            for size in TEXT_SIZES {
+                                crate::widgets::option(ui, &mut chosen, size, format!("{size}%"));
+                            }
+                        })
                     })
                     .inner;
                 let _ = response.labelled_by(label);
