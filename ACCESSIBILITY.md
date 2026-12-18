@@ -83,4 +83,4 @@ We want to hear from you about BlindCraft Launcher's accessibility: anything tha
 
 Please open an issue at https://github.com/BlindCraftTeam/blindcraft-launcher/issues. If you use a screen reader, please tell us which one, its version, and your operating system.
 
-This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 16, 2026, for version 0.1.9.
+This statement was written on December 13, 2026, for BlindCraft Launcher version 0.1.0, and updated on December 17, 2026, for version 0.1.10.
