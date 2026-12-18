@@ -42,6 +42,20 @@ fn main() -> ExitCode {
     let work = std::env::temp_dir().join(format!("catalog-builder-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     let client = Client::recording(work.clone(), token);
+    // `LISTS_DIR` is the builder's copy of the repository (the Action's checkout): the lists are
+    // read from it, since GitHub's raw files can be up to 5 minutes old just after a push.
+    if let Some(dir) = std::env::var_os("LISTS_DIR").filter(|d| !d.is_empty()) {
+        let dir = std::path::PathBuf::from(dir);
+        for (file, url) in [("apps.md", catalog::APPS_LIST_URL), ("nvda.md", nvda_list::NVDA_LIST_URL), ("announcements.json", catalog::ANNOUNCEMENTS_URL)] {
+            match std::fs::read_to_string(dir.join(file)) {
+                Ok(text) => {
+                    log::line(format!("builder: {file} read from {}", dir.display()));
+                    client.use_local(url, text);
+                }
+                Err(e) => log::line(format!("builder: {file} not read from {}: {e}; GitHub's copy is used", dir.display())),
+            }
+        }
+    }
 
     // The apps, their latest releases, and where the list came from.
     let check = Check { asked: true, installed: Default::default() };

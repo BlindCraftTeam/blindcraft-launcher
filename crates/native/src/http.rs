@@ -184,6 +184,9 @@ pub struct Client {
 
 struct Recording {
     token: Option<String>,
+    /// Files the builder reads from its own copy of the repository, by the address the launcher
+    /// reads them from (see [`Client::use_local`]).
+    local: Mutex<std::collections::BTreeMap<String, String>>,
     replies: Mutex<std::collections::BTreeMap<String, Option<String>>>,
     extras: Mutex<std::collections::BTreeMap<String, String>>,
     errors: Mutex<Vec<String>>,
@@ -257,8 +260,22 @@ impl Client {
     pub fn recording(cache_dir: PathBuf, token: Option<String>) -> Self {
         let mut client = Self::with_proxy(cache_dir, None);
         client.catalog = Mutex::new(CatalogState::default());
-        client.recording = Some(Recording { token, replies: Mutex::new(Default::default()), extras: Mutex::new(Default::default()), errors: Mutex::new(Vec::new()) });
+        client.recording = Some(Recording { token, local: Mutex::new(Default::default()), replies: Mutex::new(Default::default()), extras: Mutex::new(Default::default()), errors: Mutex::new(Vec::new()) });
         client
+    }
+
+    /// The builder answers `url` with `text` (the file from its own copy of the repository) instead
+    /// of fetching it: GitHub's raw files can be up to 5 minutes old just after a push.
+    pub fn use_local(&self, url: &str, text: String) {
+        if let Some(r) = &self.recording
+            && let Ok(mut m) = r.local.lock()
+        {
+            m.insert(url.to_string(), text);
+        }
+    }
+
+    fn local_copy(&self, url: &str) -> Option<String> {
+        self.recording.as_ref()?.local.lock().ok()?.get(url).cloned()
     }
 
     /// The builder records something it worked out itself (see [`CatalogFile::extras`]).
@@ -509,7 +526,10 @@ impl Client {
         if let Some(reply) = self.from_catalog(url, false) {
             return reply.map(|r| r.body.into_bytes());
         }
-        let result = self.fetch_bytes(url, max);
+        let result = match self.local_copy(url) {
+            Some(text) => Ok(text.into_bytes()),
+            None => self.fetch_bytes(url, max),
+        };
         if self.recording.is_some() && is_github(url) {
             self.record(url, &result.as_ref().map(|b| String::from_utf8_lossy(b).into_owned()).map_err(Clone::clone));
         }
@@ -583,7 +603,10 @@ impl Client {
             return reply;
         }
         if self.recording.is_some() {
-            let result = self.ask_github(url, ask);
+            let result = match self.local_copy(url) {
+                Some(body) => Ok(Reply { body, stale: false }),
+                None => self.ask_github(url, ask),
+            };
             self.record(url, &result.as_ref().map(|r| r.body.clone()).map_err(Clone::clone));
             return result;
         }

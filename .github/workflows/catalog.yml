@@ -49,6 +49,8 @@ jobs:
       - name: Build the catalog
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The lists come from this checkout, not GitHub's raw files, which can be 5 minutes old.
+          LISTS_DIR: ${{ github.workspace }}
         run: cargo run --release --locked -p catalog-builder -- "$RUNNER_TEMP/catalog"
       - name: Publish it on the catalog branch
         run: |
