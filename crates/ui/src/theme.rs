@@ -504,6 +504,14 @@ fn font_definitions(system: Option<Vec<u8>>) -> FontDefinitions {
         }
         fonts.families.insert(family, stack);
     }
+    // The system's fonts for Chinese, Arabic, Thai and other scripts, last, for the characters
+    // none of the fonts above has.
+    for font in crate::script_fonts::fonts() {
+        fonts.font_data.insert(font.name.clone(), font.data.clone());
+        for stack in fonts.families.values_mut() {
+            stack.push(font.name.clone());
+        }
+    }
     fonts
 }
 
@@ -725,6 +733,29 @@ mod tests {
     fn contrast_math() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.01);
+    }
+
+    /// Add-on names in Chinese, Arabic, Thai and so on draw their letters, not boxes, when the
+    /// computer has fonts for them (Windows and macOS always do).
+    #[test]
+    fn other_scripts_draw_with_the_systems_fonts() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(font_definitions(None));
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let fonts = crate::script_fonts::fonts();
+        for (script, sample) in [("Chinese", "简体中文"), ("Korean", "한국어"), ("Japanese", "ひらがな"), ("Thai", "ภาษาไทย"), ("Arabic", "العربية")] {
+            let has = ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::new(16.0, FontFamily::Proportional), sample));
+            println!("{script}: {has}");
+            if cfg!(windows) || cfg!(target_os = "macos") {
+                assert!(has, "{script} has no font: {:?}", fonts.iter().map(|f| &f.name).collect::<Vec<_>>());
+            }
+        }
+        for family in [FontFamily::Proportional, FontFamily::Monospace, medium(), semibold(), bold()] {
+            let stack = &font_definitions(None).families[&family];
+            let first = stack.iter().position(|n| n.starts_with("script/")).unwrap_or(stack.len());
+            assert!(stack[first..].iter().all(|n| n.starts_with("script/")), "{family:?}: script fonts go last: {stack:?}");
+        }
     }
 
     #[test]

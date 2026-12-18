@@ -313,6 +313,29 @@ impl Client {
         Ok(text)
     }
 
+    /// GETs a GitHub API address with the builder's token (the catalog builder only), without
+    /// recording the reply in the catalog.
+    pub fn api_get(&self, url: &str) -> Result<String, HttpError> {
+        let Some(token) = self.recording.as_ref().and_then(|r| r.token.as_deref()) else {
+            return Err(HttpError::Body("GitHub's API needs a token here".into()));
+        };
+        log::line(format!("github: GET {url}"));
+        let response = self
+            .api
+            .get(url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(404, _) => HttpError::NotFound,
+                ureq::Error::Status(code, _) => HttpError::Status(code),
+                ureq::Error::Transport(t) => HttpError::Network(t.to_string()),
+            })?;
+        let mut text = String::new();
+        response.into_reader().take(64 * 1024 * 1024).read_to_string(&mut text).map_err(|e| HttpError::Body(e.to_string()))?;
+        Ok(text)
+    }
+
     /// Bytes `start..=end` of the file at `url` (an HTTP range request). A server that answers
     /// with the whole file instead is an error, so nothing large is downloaded by mistake.
     pub fn fetch_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, HttpError> {

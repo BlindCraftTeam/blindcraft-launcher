@@ -17,6 +17,8 @@ egui_extras.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+# Maps the system's fonts for other scripts into memory instead of reading them in.
+memmap2 = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
 # The system's own file dialog, for a custom app icon (the desktop portal on Linux).
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }

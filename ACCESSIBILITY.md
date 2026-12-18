@@ -51,6 +51,7 @@ BlindCraft Launcher aims to meet the Web Content Accessibility Guidelines (WCAG)
 - Text and controls can be made larger, up to three times normal size (Settings › Appearance › Text size, or Ctrl and plus or minus), and the spacing can be changed (Density). A size set with Ctrl and plus or minus is announced and kept for next time, the same as one chosen in Settings. Text size scales text, controls and icons together, so text never spills out of its control.
 - At large text sizes nothing is cut off: the page tabs move to a second header row, toolbar buttons move to a row of their own, link rows wrap, and a table wider than the window scrolls sideways, with the focused control always scrolled into view. The window opens at 800 by 600 at every text size and can't be made smaller.
 - Emoji in release notes and app descriptions are shown as emoji, not as empty boxes.
+- Names and descriptions in other scripts (Chinese, Japanese, Korean, Arabic, Hebrew, Thai, the Indian scripts, Ethiopic and others) are drawn with the system's own fonts for them, not as empty boxes.
 - The status line at the bottom wraps onto more lines when it needs them, so a long message is never cut off.
 - A clear focus ring always shows where you are, and the focused control is scrolled into view so it is never hidden.
 - An app's state ("Installed", "Update available", "Coming soon") is always written in words, never shown by color alone.

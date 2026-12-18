@@ -24,6 +24,7 @@ mod nightly;
 mod self_update;
 pub mod settings;
 mod settings_page;
+mod script_fonts;
 mod settings_parts;
 pub mod theme;
 mod widgets;

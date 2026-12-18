@@ -13,6 +13,10 @@
 //! - Only a file GitHub publishes no SHA-256 for (files uploaded before GitHub kept them) is
 //!   downloaded whole, once for each release, to work out its SHA-256. The launcher checks the
 //!   file it downloads against that.
+//! - Some authors keep their add-on file in the repository instead of making a release. For a
+//!   repository with no release that has an add-on file, the newest `.nvda-addon` file in the
+//!   repository is used (see [`from_repo`]). A repository is looked through again only when it
+//!   has changed since the last catalog.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -29,12 +33,17 @@ const PER_QUERY: usize = 50;
 const MAX_CHECKSUM_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// A pause between add-ons whose files are read, so github.com isn't asked hundreds of times at once.
 const PAUSE: Duration = Duration::from_millis(200);
+/// A repository with more `.nvda-addon` files than this is a collection of many add-ons, and
+/// isn't looked through.
+const MAX_REPO_FILES: usize = 20;
 
 /// What GitHub says about one repository: its licence, and its latest release in the form of a
 /// `releases/latest` reply (`None` when it has no release).
 struct Found {
     licence: Option<String>,
     release: Option<Value>,
+    /// The latest commit on its default branch.
+    head: Option<String>,
 }
 
 /// Counts for the log.
@@ -43,6 +52,8 @@ struct Tally {
     kept: usize,
     read: usize,
     checksummed: usize,
+    from_repo: usize,
+    repo_kept: usize,
     no_release: usize,
     no_file: usize,
     failed: usize,
@@ -64,6 +75,9 @@ pub fn record(client: &Client, repos: &[String], old: Option<&CatalogFile>, work
             continue;
         };
         let Some(mut reply) = found.release.clone() else {
+            if from_repo(client, repo, &url, found, old, work, &mut tally) {
+                continue;
+            }
             log::line(format!("builder: {repo}: no release"));
             client.record_reply(&url, None);
             tally.no_release += 1;
@@ -75,6 +89,9 @@ pub fn record(client: &Client, repos: &[String], old: Option<&CatalogFile>, work
         };
         // The launcher installs the first .nvda-addon file, so this reads the same one.
         let Some(mut asset) = parsed.assets.iter().find(|a| a.name.to_lowercase().ends_with(".nvda-addon")).cloned() else {
+            if from_repo(client, repo, &url, found, old, work, &mut tally) {
+                continue;
+            }
             log::line(format!("builder: {repo} {}: no .nvda-addon file", parsed.tag));
             client.record_reply(&url, Some(reply.to_string()));
             tally.no_file += 1;
@@ -122,8 +139,16 @@ pub fn record(client: &Client, repos: &[String], old: Option<&CatalogFile>, work
         }
     }
     log::line(format!(
-        "builder: GitHub add-ons: {} as in the last catalog, {} read, {} downloaded for a SHA-256, {} without a release, {} without an add-on file, {} not usable, {} not on GitHub",
-        tally.kept, tally.read, tally.checksummed, tally.no_release, tally.no_file, tally.failed, tally.not_found
+        "builder: GitHub add-ons: {} as in the last catalog, {} read, {} downloaded for a SHA-256, {} from a file in the repository ({} of them as in the last catalog), {} without a release, {} without an add-on file, {} not usable, {} not on GitHub",
+        tally.kept,
+        tally.read,
+        tally.checksummed,
+        tally.from_repo + tally.repo_kept,
+        tally.repo_kept,
+        tally.no_release,
+        tally.no_file,
+        tally.failed,
+        tally.not_found
     ));
     Ok(())
 }
@@ -165,7 +190,7 @@ fn set_digest(reply: &mut Value, download_url: &str, sha: &str) {
 
 /// Each repository GitHub has, with its licence and latest release.
 fn ask_github(client: &Client, repos: &[String]) -> Result<BTreeMap<String, Found>, String> {
-    const FIELDS: &str = "licenseInfo{name} latestRelease{tagName name description url publishedAt isPrerelease releaseAssets(first:50){nodes{name size downloadUrl digest}}}";
+    const FIELDS: &str = "licenseInfo{name} defaultBranchRef{target{oid}} latestRelease{tagName name description url publishedAt isPrerelease releaseAssets(first:50){nodes{name size downloadUrl digest}}}";
     let mut out = BTreeMap::new();
     for (n, chunk) in repos.chunks(PER_QUERY).enumerate() {
         if n > 0 {
@@ -196,7 +221,8 @@ fn ask_github(client: &Client, repos: &[String]) -> Result<BTreeMap<String, Foun
             }
             let licence = node["licenseInfo"]["name"].as_str().filter(|l| *l != "Other").map(str::to_string);
             let release = node.get("latestRelease").filter(|r| !r.is_null()).map(release_reply);
-            out.insert(repo.clone(), Found { licence, release });
+            let head = node["defaultBranchRef"]["target"]["oid"].as_str().map(str::to_string);
+            out.insert(repo.clone(), Found { licence, release, head });
         }
         log::line(format!("builder: asked GitHub about {} of {} add-on repositories", (n * PER_QUERY + chunk.len()).min(repos.len()), repos.len()));
     }
@@ -235,9 +261,180 @@ fn release_reply(r: &Value) -> Value {
     })
 }
 
+/// For a repository with no release that has an add-on file: records the newest `.nvda-addon`
+/// file in the repository itself as its latest release, and returns whether it did. What was
+/// found is kept under `nvda-repo:owner/repo` with the commit it was found in, so an unchanged
+/// repository isn't looked through again.
+fn from_repo(client: &Client, repo: &str, url: &str, found: &Found, old: Option<&CatalogFile>, work: &Path, tally: &mut Tally) -> bool {
+    let Some(head) = found.head.as_deref() else { return false };
+    let key = format!("nvda-repo:{repo}");
+    let entry_key = format!("nvda-entry:{repo}");
+    if let Some(old) = old
+        && let Some(was) = old.extras.get(&key)
+        && let Ok(was_value) = serde_json::from_str::<Value>(was)
+        && was_value["commit"].as_str() == Some(head)
+    {
+        if was_value["file"].is_null() {
+            client.record_extra(&key, was.clone());
+            return false;
+        }
+        if let (Some(Some(reply)), Some(entry)) = (old.replies.get(url), old.extras.get(&entry_key)) {
+            client.record_extra(&key, was.clone());
+            client.record_reply(url, Some(reply.clone()));
+            client.record_extra(&entry_key, entry.clone());
+            tally.repo_kept += 1;
+            return true;
+        }
+    }
+    std::thread::sleep(PAUSE);
+    let picked = match newest_repo_file(client, repo, head, work) {
+        Ok(p) => p,
+        Err(why) => {
+            log::line(format!("builder: {repo}: no release, and {why}"));
+            client.record_extra(&key, json!({"commit": head, "file": null, "why": why}).to_string());
+            return false;
+        }
+    };
+    let version = if picked.manifest.version.trim().is_empty() { head[..7.min(head.len())].to_string() } else { picked.manifest.version.trim().to_string() };
+    let file_name = picked.path.rsplit('/').next().unwrap_or(&picked.path).to_string();
+    let reply = json!({
+        "tag_name": version,
+        "name": format!("{} {version}", picked.manifest.summary.trim()).trim(),
+        "body": "",
+        "html_url": format!("https://github.com/{repo}/blob/{head}/{}", encode_path(&picked.path)),
+        "published_at": last_changed(client, repo, head, &picked.path).unwrap_or_default(),
+        "prerelease": false,
+        "draft": false,
+        "assets": [{
+            "name": file_name,
+            "size": picked.size,
+            "browser_download_url": picked.url,
+            "digest": format!("sha256:{}", picked.sha),
+            "state": "uploaded",
+        }],
+    });
+    let parsed = match release::parse_release(&reply.to_string()) {
+        Ok(r) => r,
+        Err(e) => {
+            log::line(format!("builder: {repo}: the reply made for {} couldn't be read: {e}", picked.path));
+            return false;
+        }
+    };
+    let Some(asset) = parsed.assets.first().cloned() else { return false };
+    let entry = nvda::github_entry_from(repo, &parsed, &asset, &picked.manifest, found.licence.as_deref());
+    log::line(format!(
+        "builder: {repo}: {} {} by {}, from the file {} in the repository",
+        picked.manifest.summary, picked.manifest.version, picked.manifest.author, picked.path
+    ));
+    client.record_reply(url, Some(reply.to_string()));
+    client.record_extra(&entry_key, entry.to_string());
+    client.record_extra(&key, json!({"commit": head, "file": picked.path}).to_string());
+    tally.from_repo += 1;
+    true
+}
+
+/// One `.nvda-addon` file in a repository, read.
+struct RepoFile {
+    path: String,
+    size: u64,
+    url: String,
+    sha: String,
+    manifest: nvda::Manifest,
+}
+
+/// The `.nvda-addon` file with the highest version among those in the repository at commit
+/// `head`, or why there is none to use.
+fn newest_repo_file(client: &Client, repo: &str, head: &str, work: &Path) -> Result<RepoFile, String> {
+    let text = client
+        .api_get(&format!("https://api.github.com/repos/{repo}/git/trees/{head}?recursive=1"))
+        .map_err(|e| format!("its files couldn't be listed: {e}"))?;
+    let tree: Value = serde_json::from_str(&text).map_err(|e| format!("its list of files couldn't be read: {e}"))?;
+    let files: Vec<(String, u64)> = tree["tree"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|i| i["type"].as_str() == Some("blob"))
+                .filter_map(|i| Some((i["path"].as_str()?.to_string(), i["size"].as_u64()?)))
+                .filter(|(path, _)| path.to_lowercase().ends_with(".nvda-addon"))
+                .collect()
+        })
+        .unwrap_or_default();
+    if files.is_empty() {
+        return Err("no .nvda-addon file in the repository".into());
+    }
+    if files.len() > MAX_REPO_FILES {
+        return Err(format!("{} .nvda-addon files in the repository, too many to choose from", files.len()));
+    }
+    let mut read = Vec::new();
+    for (path, size) in files {
+        if size > MAX_CHECKSUM_BYTES {
+            log::line(format!("builder: {repo}: {path} is larger than {MAX_CHECKSUM_BYTES} bytes"));
+            continue;
+        }
+        std::thread::sleep(PAUSE);
+        let url = format!("https://raw.githubusercontent.com/{repo}/{head}/{}", encode_path(&path));
+        match nvda::checksum_and_manifest(client, &url, MAX_CHECKSUM_BYTES, work) {
+            Ok((sha, manifest)) => read.push(RepoFile { path, size, url, sha, manifest }),
+            Err(e) => log::line(format!("builder: {repo}: {path}: {}", e.0)),
+        }
+    }
+    let names: std::collections::BTreeSet<String> = read.iter().map(|f| f.manifest.name.to_lowercase()).collect();
+    if names.len() > 1 {
+        return Err(format!("its .nvda-addon files are different add-ons ({})", names.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    read.into_iter()
+        .max_by(|a, b| version_key(&a.manifest.version).cmp(&version_key(&b.manifest.version)))
+        .ok_or_else(|| "none of its .nvda-addon files is a usable add-on".to_string())
+}
+
+/// When the file at `path` last changed, as of commit `head` (GitHub's date form).
+fn last_changed(client: &Client, repo: &str, head: &str, path: &str) -> Option<String> {
+    let (owner, name) = repo.split_once('/')?;
+    let query = format!(
+        "query{{repository(owner:{},name:{}){{object(oid:{}){{... on Commit{{history(first:1,path:{}){{nodes{{committedDate}}}}}}}}}}}}",
+        json!(owner),
+        json!(name),
+        json!(head),
+        json!(path)
+    );
+    let text = client.graphql(&query).ok()?;
+    let reply: Value = serde_json::from_str(&text).ok()?;
+    reply["data"]["repository"]["object"]["history"]["nodes"][0]["committedDate"].as_str().map(str::to_string)
+}
+
+/// A version's numbers in order, for comparing: `1.0-20200212.1-dev` is `[1, 0, 20200212, 1]`.
+fn version_key(version: &str) -> Vec<u64> {
+    version.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse().unwrap_or(u64::MAX)).collect()
+}
+
+/// A repository path with each part percent-encoded for a URL (`Source/Hear2Read voices.nvda-addon`
+/// becomes `Source/Hear2Read%20voices.nvda-addon`).
+fn encode_path(path: &str) -> String {
+    path.split('/')
+        .map(|part| {
+            part.bytes()
+                .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_file_versions_and_paths() {
+        assert!(version_key("0.4.0") > version_key("0.3.2"));
+        assert!(version_key("1.0-20200212.1-dev") > version_key("1.0-20200212-dev"));
+        assert!(version_key("26.12.2") > version_key("26.12.1"));
+        assert!(version_key("V0.2") > version_key("V0.1"));
+        assert_eq!(encode_path("Source/Hear2Read voices.nvda-addon"), "Source/Hear2Read%20voices.nvda-addon");
+        assert_eq!(encode_path("googleTranslateEnhanced V0.1.nvda-addon"), "googleTranslateEnhanced%20V0.1.nvda-addon");
+        assert_eq!(encode_path("a/é.nvda-addon"), "a/%C3%A9.nvda-addon");
+    }
 
     const AB: &str = "abababababababababababababababababababababababababababababababab";
     const CD: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";

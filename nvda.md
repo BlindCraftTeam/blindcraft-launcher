@@ -4,9 +4,9 @@ This file sorts the add-ons in the NVDA Add-on Store into categories for BlindCr
 
 Each category is a heading that starts with two number signs, followed by a line that says what is in it. Under it, each add-on is a line that starts with a dash, then the add-on's ID in backticks, then its name. The ID is the add-on's `addonId` in the NVDA Add-on Store (https://github.com/nvaccess/addon-datastore); the description, version and download come from the store. Each add-on is in one category. Other lines, like this one, are skipped.
 
-An add-on that isn't in the NVDA Add-on Store is listed by its GitHub repository, on a line of its own under its category, for example `- https://github.com/owner/repo`. To show it under a name of your choosing, write the line as a link with that name, for example `- [My Add-on](https://github.com/owner/repo)`. The launcher installs the `.nvda-addon` file from the repository's latest release, checked against the SHA-256 GitHub publishes for it (for an older file GitHub has none for, the one the launcher's catalog works out from the file), and offers each newer release as an update.
+An add-on that isn't in the NVDA Add-on Store is listed by its GitHub repository, on a line of its own under its category, for example `- https://github.com/owner/repo`. To show it under a name of your choosing, write the line as a link with that name, for example `- [My Add-on](https://github.com/owner/repo)`. The launcher installs the `.nvda-addon` file from the repository's latest release, checked against the SHA-256 GitHub publishes for it (for an older file GitHub has none for, the one the launcher's catalog works out from the file), and offers each newer release as an update. A repository with no release that keeps its `.nvda-addon` file in the repository itself is installed from that file (the highest version, when there are several of the same add-on), checked against the SHA-256 the catalog works out from it.
 
-Sorted on 2026-12-17 from a list by Zach, checked against the NVDA Add-on Store and GitHub: 627 add-ons from the store and 675 from GitHub.
+Sorted on 2026-12-17 from a list by Zach, checked against the NVDA Add-on Store and GitHub: 627 add-ons from the store and 674 from GitHub.
 
 ## Accessibility Testing
 
@@ -48,7 +48,6 @@ Chatting with AI models, and AI help with writing, summaries and questions.
 - `GemVDA` GemVDA (Google Gemini AI NVDA)
 - https://github.com/jasonpython50/aiassistant
 - `LIMA` LIMA AI
-- https://github.com/Fuzatifan/nvda-manus-assistant
 - `myAssistant` My assistant
 - `NativeSpeechGeneration` Native Speech Generation
 - https://github.com/oplosy/nvda-ai-copilot
