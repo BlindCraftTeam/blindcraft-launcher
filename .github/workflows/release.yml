@@ -102,7 +102,7 @@ jobs:
     steps:
       - name: Tools and the package's dependencies
         run: |
-          pacman -Syu --noconfirm --needed git rust libxkbcommon libxkbcommon-x11 wayland libglvnd libx11 libxcursor libxrandr libxi
+          pacman -Syu --noconfirm --needed git rust libxkbcommon libxkbcommon-x11 wayland libglvnd libx11 libxcursor libxrandr libxi fontconfig noto-fonts noto-fonts-cjk
       - uses: actions/checkout@v4
       - name: Make the package
         run: |
