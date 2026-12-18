@@ -5,8 +5,8 @@ Maintainer: The BlindCraft Team <343746927+BlindCraftDev@users.noreply.github.co
 Section: utils
 Priority: optional
 Homepage: https://github.com/BlindCraftTeam/blindcraft-launcher
-Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libegl1, libgl1, libx11-6, libxcursor1, libxrandr2, libxi6
-Recommends: flatpak
+Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, libegl1, libgl1, libx11-6, libxcursor1, libxrandr2, libxi6, fontconfig
+Recommends: flatpak, fonts-noto-core, fonts-noto-cjk
 Installed-Size: @SIZE@
 Description: Install, update and open the BlindCraft Team's apps
  BlindCraft Launcher installs, updates and opens the BlindCraft Team's apps:

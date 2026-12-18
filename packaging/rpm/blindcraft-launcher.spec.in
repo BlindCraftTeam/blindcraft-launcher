@@ -23,7 +23,23 @@ Requires:       libX11.so.6()(64bit)
 Requires:       libXcursor.so.1()(64bit)
 Requires:       libXrandr.so.2()(64bit)
 Requires:       libXi.so.6()(64bit)
+# fontconfig names the fonts for Chinese, Arabic, Thai and other scripts; the Noto fonts are them.
+Requires:       fontconfig
 Recommends:     flatpak
+Recommends:     google-noto-sans-cjk-fonts
+Recommends:     google-noto-sans-arabic-fonts
+Recommends:     google-noto-sans-hebrew-fonts
+Recommends:     google-noto-sans-thai-fonts
+Recommends:     google-noto-sans-devanagari-fonts
+Recommends:     google-noto-sans-bengali-fonts
+Recommends:     google-noto-sans-tamil-fonts
+Recommends:     google-noto-sans-telugu-fonts
+Recommends:     google-noto-sans-ethiopic-fonts
+Recommends:     google-noto-sans-georgian-fonts
+Recommends:     google-noto-sans-armenian-fonts
+Recommends:     google-noto-sans-khmer-fonts
+Recommends:     google-noto-sans-myanmar-fonts
+Recommends:     google-noto-sans-sinhala-fonts
 
 %description
 BlindCraft Launcher installs, updates and opens the BlindCraft Team's apps: ScanCraft, TagCraft

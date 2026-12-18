@@ -17,5 +17,6 @@ The ArtCraft name and logo are ArtCraft's trademarks and are not used here.
 | Files | Source | Licence |
 |---|---|---|
 | `assets/fonts/Figtree-Variable.ttf` | [Figtree](https://github.com/erikdkennedy/figtree), by Erik Kennedy | SIL Open Font License 1.1 (`assets/fonts/OFL-Figtree.txt`) |
+| Noto Sans CJK, Arabic, Devanagari, Bengali, Telugu, Khmer and Myanmar (in the Flatpak only, `packaging/flatpak`) | [Noto](https://github.com/notofonts), by the Noto Project Authors, from [noto-cjk](https://github.com/notofonts/noto-cjk) and [Google Fonts](https://github.com/google/fonts) | SIL Open Font License 1.1 (installed with them under `share/licenses`) |
 | `assets/ui-icons/*.svg` | [Lucide](https://lucide.dev) and [Simple Icons](https://simpleicons.org/), via ArtCraft Launcher | ISC and CC0 1.0 (`assets/ui-icons/README.md`) |
 | `assets/social/*.svg` | Simple Icons and Lucide, via ArtCraft Launcher | CC0 1.0 and ISC (`assets/social/README.md`) |

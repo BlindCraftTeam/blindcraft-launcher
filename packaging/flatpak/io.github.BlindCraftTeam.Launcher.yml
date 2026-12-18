@@ -34,6 +34,51 @@ finish-args:
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
 modules:
+  # Noto fonts for the scripts the Flatpak runtime has no font for (Chinese, Japanese, Korean,
+  # Arabic, Hindi, Bengali, Telugu, Khmer, Myanmar), so the launcher draws add-on names in them
+  # instead of boxes on any system. SIL Open Font License 1.1.
+  - name: noto-fonts
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/fonts/noto *.ttf *.ttc
+      - install -Dm644 OFL.txt /app/share/licenses/io.github.BlindCraftTeam.Launcher/noto-fonts/OFL.txt
+      - install -Dm644 LICENSE-CJK /app/share/licenses/io.github.BlindCraftTeam.Launcher/noto-cjk/LICENSE
+      - fc-cache -f /app/share/fonts
+    sources:
+      - type: file
+        url: https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Regular.ttc
+        sha256: b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a
+      - type: file
+        url: https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/LICENSE
+        sha256: 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+        dest-filename: LICENSE-CJK
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf
+        sha256: 63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e
+        dest-filename: NotoSansArabic.ttf
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth,wght%5D.ttf
+        sha256: 14ec4af41f27482216d1c2229f417ff9b1425e1babb014e57d1d40d03229853e
+        dest-filename: NotoSansDevanagari.ttf
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosansbengali/NotoSansBengali%5Bwdth,wght%5D.ttf
+        sha256: dcd42978094e584a849c84a51450eeac40c8826057d566ea6d4b9627a403a05a
+        dest-filename: NotoSansBengali.ttf
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosanstelugu/NotoSansTelugu%5Bwdth,wght%5D.ttf
+        sha256: e618af7bf999df192ed4f388eba2e563f2b5015034e9cbb317b5bd793bd7334d
+        dest-filename: NotoSansTelugu.ttf
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosanskhmer/NotoSansKhmer%5Bwdth,wght%5D.ttf
+        sha256: f37a8431a0c5d5ed2f81a767417546aca576a81fb7eff9c924d46aecf828f2ca
+        dest-filename: NotoSansKhmer.ttf
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosansmyanmar/NotoSansMyanmar%5Bwdth,wght%5D.ttf
+        sha256: 7abbbfbe2514105d7ce94937aee3feb2ba89b73a256c8b77b5866bd9b83e32ec
+        dest-filename: NotoSansMyanmar.ttf
+      - type: file
+        url: https://raw.githubusercontent.com/google/fonts/ff5f6bca9517e1875f133deba6cc680c1212a936/ofl/notosansarabic/OFL.txt
+        sha256: 07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96
   - name: blindcraft-launcher
     buildsystem: simple
     build-options:
