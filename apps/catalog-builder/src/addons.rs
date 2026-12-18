@@ -204,7 +204,8 @@ fn ask_github(client: &Client, repos: &[String]) -> Result<BTreeMap<String, Foun
                 Some(format!("r{i}:repository(owner:{},name:{}){{{FIELDS}}}", json!(owner), json!(name)))
             })
             .collect();
-        let text = client.graphql(&format!("query{{{}}}", parts.join(" "))).map_err(|e| format!("GitHub's GraphQL API: {e}"))?;
+        let query = format!("query{{{}}}", parts.join(" "));
+        let text = with_retries(|| client.graphql(&query)).map_err(|e| format!("GitHub's GraphQL API: {e}"))?;
         let reply: Value = serde_json::from_str(&text).map_err(|e| format!("GitHub's GraphQL API sent something unreadable: {e}"))?;
         // A repository that isn't there is "NOT_FOUND"; anything else means the answer can't be trusted.
         if let Some(errors) = reply.get("errors").and_then(Value::as_array) {
@@ -345,8 +346,8 @@ struct RepoFile {
 /// The `.nvda-addon` file with the highest version among those in the repository at commit
 /// `head`, or why there is none to use.
 fn newest_repo_file(client: &Client, repo: &str, head: &str, work: &Path) -> Result<RepoFile, String> {
-    let text = client
-        .api_get(&format!("https://api.github.com/repos/{repo}/git/trees/{head}?recursive=1"))
+    let tree_url = format!("https://api.github.com/repos/{repo}/git/trees/{head}?recursive=1");
+    let text = with_retries(|| client.api_get(&tree_url))
         .map_err(|e| format!("its files couldn't be listed: {e}"))?;
     let tree: Value = serde_json::from_str(&text).map_err(|e| format!("its list of files couldn't be read: {e}"))?;
     let files: Vec<(String, u64)> = tree["tree"]
@@ -398,9 +399,27 @@ fn last_changed(client: &Client, repo: &str, head: &str, path: &str) -> Option<S
         json!(head),
         json!(path)
     );
-    let text = client.graphql(&query).ok()?;
+    let text = with_retries(|| client.graphql(&query)).ok()?;
     let reply: Value = serde_json::from_str(&text).ok()?;
     reply["data"]["repository"]["object"]["history"]["nodes"][0]["committedDate"].as_str().map(str::to_string)
+}
+
+/// Asks GitHub up to three times, 5 and then 20 seconds apart, when the connection fails or
+/// GitHub answers with a server error, so one dropped connection doesn't stop the whole build.
+fn with_retries(mut ask: impl FnMut() -> Result<String, blindcraft_native::http::HttpError>) -> Result<String, blindcraft_native::http::HttpError> {
+    use blindcraft_native::http::HttpError;
+    let mut result = ask();
+    for wait in [5, 20] {
+        match &result {
+            Err(e @ (HttpError::Network(_) | HttpError::Status(500..=599))) => {
+                log::line(format!("builder: GitHub: {e}; asking again in {wait} seconds"));
+                std::thread::sleep(Duration::from_secs(wait));
+                result = ask();
+            }
+            _ => break,
+        }
+    }
+    result
 }
 
 /// A version's numbers in order, for comparing: `1.0-20200212.1-dev` is `[1, 0, 20200212, 1]`.
