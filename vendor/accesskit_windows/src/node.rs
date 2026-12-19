@@ -706,6 +706,19 @@ impl NodeWrapper<'_> {
             .and_then(|level| level.try_into().ok())
     }
 
+    // BlindCraft heading patch: UIA's HeadingLevel property (HeadingLevel1 to HeadingLevel9), as
+    // WinUI's headings have, for Narrator. A heading is a Text element with the ARIA role
+    // "heading" (UIA names its type "heading" from that), but upstream gives no HeadingLevel.
+    // AccessKit counts levels from 0, so level 0 is HeadingLevel1; deeper than 9 is reported as
+    // 9. A heading with no level is left out (HeadingLevel_None).
+    fn heading_level(&self) -> Option<i32> {
+        if self.node.role() != Role::Heading {
+            return None;
+        }
+        let level = i32::try_from(self.node.level()?).ok()?.min(8);
+        Some(HeadingLevel1.0 + level)
+    }
+
     // BlindCraft table patch (AccessKit #29): Grid and Table patterns, on
     // tables and grids. Counts are logical (a virtualised grid has more rows
     // than the tree holds) and leave out the leading rows of column headers,
@@ -1411,6 +1424,7 @@ properties! {
     (UIA_IsRequiredForFormPropertyId, is_required),
     (UIA_IsPasswordPropertyId, is_password),
     (UIA_LevelPropertyId, level),
+    (UIA_HeadingLevelPropertyId, heading_level),
     (UIA_PositionInSetPropertyId, position_in_set),
     (UIA_SizeOfSetPropertyId, size_of_set),
     (UIA_AriaPropertiesPropertyId, aria_properties),

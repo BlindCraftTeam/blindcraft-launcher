@@ -24,6 +24,11 @@ What changed:
   `PlatformNode`, and control types: a table's header row is Header, `ColumnHeader` and `RowHeader` are
   HeaderItem (upstream: DataItem). A table's Selection pattern lists its selected cells.
 - `src/util.rs`: `RowOrColumnMajor` as a property value, and `saturating_i32`.
+- `src/node.rs`, headings: UIA has no heading control type, so a heading is a Text element with the
+  ARIA role "heading" (UIA names its type "heading" from that). It now also gets UIA's HeadingLevel
+  property (HeadingLevel1 for AccessKit level 0, up to HeadingLevel9), as WinUI's headings do, for
+  Narrator. NVDA reads neither the ARIA role nor HeadingLevel in apps (the ARIA role only in Edge and
+  Chrome), so to NVDA a heading stays plain text with its level.
 - `src/node.rs`, `aria_properties`: `level` is written 1 higher. AccessKit counts levels from 0 and
   `aria-level` from 1; upstream 0.35.3 adds 1 for UIA's Level property but not here.
 - `src/tests/table.rs` (new) and the tests at the end of `src/table.rs`.
