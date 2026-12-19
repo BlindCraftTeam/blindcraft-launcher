@@ -44,8 +44,12 @@ pub struct Catalog {
     pub apps: Vec<AppRelease>,
     /// Why the live list of apps couldn't be read (the built-in list is used then).
     pub list_error: Option<String>,
-    /// Anything shown came from saved copies.
+    /// Anything shown came from saved copies, or from a catalog more than
+    /// [`crate::http::CATALOG_OLD_AFTER`] old.
     pub stale: bool,
+    /// GitHub couldn't be reached on this check: what's shown is from the last one. (Not set when
+    /// GitHub was reached but its catalog is old: the catalog builder's runs can be hours late.)
+    pub offline: bool,
     /// When the check finished.
     pub checked_at: Option<chrono::DateTime<chrono::Local>>,
 }
@@ -98,7 +102,10 @@ pub fn fetch_catalog(client: &Client, check: &Check) -> Catalog {
         }
     }
     // With the catalog, what's shown is as of when the catalog was built.
-    out.checked_at = Some(client.catalog_built_at().unwrap_or_else(chrono::Local::now));
+    let built_at = client.catalog_built_at();
+    out.checked_at = Some(built_at.unwrap_or_else(chrono::Local::now));
+    // Without a catalog, a saved copy is only used when GitHub couldn't be asked.
+    out.offline = client.catalog_unreachable() || (out.stale && built_at.is_none());
     log::line(format!("check: done, {} apps", out.apps.len()));
     out
 }

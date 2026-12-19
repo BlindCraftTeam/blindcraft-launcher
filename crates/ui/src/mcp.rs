@@ -213,6 +213,7 @@ impl Server {
             .map(|e| self.line_for(e))
             .collect();
         let mut text = if updates.is_empty() { "Checked: every installed app is up to date.".to_string() } else { format!("Checked. Updates:\n{}", updates.join("\n")) };
+        text.push_str(&crate::app::stale_note(catalog, chrono::Local::now().timestamp()));
         if let Some(until) = self.client.held_until() {
             text.push_str(&format!("\nGitHub's limit was reached; saved answers are shown. The next check can run at {}.", until.format("%H:%M")));
         }
@@ -558,7 +559,7 @@ mod tests {
         let mut s = Server {
             settings: Settings::default(),
             client: Client::new(std::env::temp_dir().join("blindcraft-mcp-test-cache")),
-            catalog: Some(Catalog { apps: vec![], list_error: None, stale: false, checked_at: None }),
+            catalog: Some(Catalog { apps: vec![], list_error: None, stale: false, offline: false, checked_at: None }),
             installed: BTreeMap::new(),
             os: Os::current(),
             arch: Arch::current(),
@@ -592,7 +593,7 @@ mod tests {
         let mut s = Server {
             settings: Settings::default(),
             client: Client::new(std::env::temp_dir().join("blindcraft-mcp-test-cache")),
-            catalog: Some(Catalog { apps: vec![entry], list_error: None, stale: false, checked_at: None }),
+            catalog: Some(Catalog { apps: vec![entry], list_error: None, stale: false, offline: false, checked_at: None }),
             installed: BTreeMap::new(),
             os: Os::current(),
             arch: Arch::current(),

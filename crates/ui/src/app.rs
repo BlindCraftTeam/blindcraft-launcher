@@ -962,9 +962,7 @@ impl LauncherApp {
             1 => text.push_str(&format!(", 1 update available: {} {}.", updates[0].0, updates[0].1)),
             n => text.push_str(&format!(", {n} updates available.")),
         }
-        if self.catalog.stale {
-            text.push_str(" GitHub could not be reached, so some of this is from the last check.");
-        }
+        text.push_str(&stale_note(&self.catalog, chrono::Local::now().timestamp()));
         text
     }
 
@@ -1097,6 +1095,19 @@ pub(crate) fn date_text(iso: &str) -> String {
     match MONTHS.get(m.wrapping_sub(1)) {
         Some(month) => format!("{month} {d}, {y}"),
         None => String::new(),
+    }
+}
+
+/// The end of the "Checked." line when what's shown isn't current: GitHub couldn't be reached, or
+/// it was but the app list it has is old (its builder's runs can be hours late).
+pub(crate) fn stale_note(catalog: &blindcraft_native::github::Catalog, now: i64) -> String {
+    match (catalog.stale, catalog.offline, catalog.checked_at) {
+        (false, _, _) => String::new(),
+        (true, true, _) => " GitHub could not be reached, so some of this is from the last check.".to_string(),
+        (true, false, Some(at)) => {
+            format!(" The app list was last updated {}, so a newer release may not show yet.", ago_text(at.timestamp(), now))
+        }
+        (true, false, None) => " Some of this is from an earlier check.".to_string(),
     }
 }
 
@@ -1356,6 +1367,20 @@ impl eframe::App for LauncherApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_note_says_what_happened() {
+        use blindcraft_native::github::Catalog;
+        let now = 1_766_100_000;
+        let at = chrono::TimeZone::timestamp_opt(&chrono::Local, now - 8 * 3600, 0).single();
+        let current = Catalog { stale: false, checked_at: at, ..Catalog::default() };
+        assert_eq!(stale_note(&current, now), "");
+        // GitHub reached, but the catalog it had is 8 hours old (the builder ran late).
+        let old = Catalog { stale: true, checked_at: at, ..Catalog::default() };
+        assert_eq!(stale_note(&old, now), " The app list was last updated 8 hours ago, so a newer release may not show yet.");
+        let offline = Catalog { stale: true, offline: true, checked_at: at, ..Catalog::default() };
+        assert_eq!(stale_note(&offline, now), " GitHub could not be reached, so some of this is from the last check.");
+    }
 
     #[test]
     fn dates_and_ages() {

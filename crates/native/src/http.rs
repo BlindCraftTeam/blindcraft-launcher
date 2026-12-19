@@ -159,6 +159,8 @@ struct CatalogState {
     saved: SavedCatalog,
     /// When the launcher last asked for the catalog (Unix seconds).
     tried_at: i64,
+    /// Whether the last ask reached GitHub (`None` before the first).
+    reached: Option<bool>,
 }
 
 /// Whether `url` is GitHub's: the API, raw files, or github.com.
@@ -251,7 +253,7 @@ impl Client {
         if let Some(c) = &saved.catalog {
             log::line(format!("catalog: saved copy from {}, {} replies", local_time(c.built_at), c.replies.len()));
         }
-        let catalog = Mutex::new(CatalogState { saved, tried_at: 0 });
+        let catalog = Mutex::new(CatalogState { saved, tried_at: 0, reached: None });
         Self { api, files, cache_dir, held_until: Mutex::new(held), budget, no_redirect, catalog, recording: None }
     }
 
@@ -422,6 +424,12 @@ impl Client {
         }
     }
 
+    /// Whether the last ask for the catalog couldn't reach GitHub (so what's shown is the saved
+    /// copy). False when it was reached, even if the catalog it had was old.
+    pub fn catalog_unreachable(&self) -> bool {
+        self.catalog.lock().is_ok_and(|s| s.reached == Some(false))
+    }
+
     /// When the catalog in use was built, if there is one.
     pub fn catalog_built_at(&self) -> Option<DateTime<Local>> {
         let state = self.catalog.lock().ok()?;
@@ -449,7 +457,9 @@ impl Client {
             request = request.set("If-None-Match", etag);
         }
         log::line(format!("catalog: GET {url}"));
-        match request.call() {
+        let answer = request.call();
+        state.reached = Some(answer.is_ok());
+        match answer {
             Ok(r) if r.status() == 304 => log::line("catalog: unchanged"),
             Ok(r) => {
                 let etag = r.header("etag").map(str::to_string);
