@@ -37,6 +37,8 @@ Download the file for your system from the [latest release](https://github.com/B
 
 The launcher updates itself. A launcher installed from a `.deb`, `.rpm` or Arch package updates through your system's package tool, and a Flatpak through Flatpak.
 
+On Windows, updates install without the installer's screens: the launcher's own update, and the update of an app installed with an MSI, NSIS or Inno Setup installer, or NVDA. The installer keeps the folder and choices from the first install, and Windows is never restarted without asking. A first install shows the installer's screens, and so does the update of an app whose installer is of another kind.
+
 ### Building it yourself
 
 Build it with Rust 1.90 or newer:

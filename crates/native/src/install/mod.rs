@@ -10,6 +10,7 @@ mod elevate;
 pub mod queue;
 pub mod unpack;
 mod windows;
+pub mod quiet;
 
 pub use linux::{flatpak_list, sandbox_home};
 pub use macos::bundle_version;
@@ -87,13 +88,15 @@ pub fn install(app: &App, version: &str, file: &Path, info: FileInfo, previous: 
     }
     log::line(format!("install: {} {version} from {} ({})", app.name, file.display(), info.kind));
     let os = Os::current().ok_or(InstallError::Unsupported(info.kind))?;
+    // Already installed by its installer: the new one runs with no questions (see `quiet`).
+    let update = matches!(previous, Some(Record { how: How::WindowsInstaller { .. }, .. }));
     let result = match (os, info.kind) {
         (Os::Linux, PackageKind::Flatpak) => linux::install_flatpak(app, file),
         (Os::Linux, PackageKind::AppImage) => linux::install_appimage(app, version, file, previous),
         (Os::Linux, PackageKind::TarGz) => linux::install_unpacked(app, version, file, previous),
         (Os::Linux, kind @ (PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg)) => system::install_package(app, kind, file),
-        (Os::Windows, PackageKind::SetupExe) => windows::run_installer(app, file, false),
-        (Os::Windows, PackageKind::Msi) => windows::run_installer(app, file, true),
+        (Os::Windows, PackageKind::SetupExe) => windows::run_installer(app, file, false, update),
+        (Os::Windows, PackageKind::Msi) => windows::run_installer(app, file, true, update),
         (Os::Windows, PackageKind::Zip) => windows::install_zip(app, version, file, previous),
         (Os::MacOs, PackageKind::Dmg) => macos::install_dmg(app, file),
         (Os::MacOs, PackageKind::Zip) => macos::install_zip(app, file),

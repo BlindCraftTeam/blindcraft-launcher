@@ -2,9 +2,12 @@
 ;   makensis /DVERSION=<version> /DEXE=<path to blindcraft-launcher.exe> /DOUTFILE=<setup.exe> blindcraft-launcher.nsi
 ; Installs for the current user only (no administrator), into
 ; %LOCALAPPDATA%\Programs\BlindCraft Launcher, with a Start menu entry and an uninstaller.
+; The launcher updates itself with "setup.exe /S /after-update": no screens, and the new copy is
+; started when the install is done. A plain /S install starts nothing.
 
 Unicode true
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 !define APPNAME "BlindCraft Launcher"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BlindCraftLauncher"
@@ -37,9 +40,24 @@ VIAddVersionKey "LegalCopyright" "The BlindCraft Team"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; After "/after-update": starts the launcher that is now in place (the new one, or the old one
+; if it couldn't be replaced), so a silent update never leaves the launcher closed.
+Function RestartAfterUpdate
+  ${GetParameters} $R1
+  ClearErrors
+  ${GetOptions} $R1 "/after-update" $R0
+  IfErrors done
+  Exec '"$INSTDIR\blindcraft-launcher.exe" --after-update'
+  done:
+FunctionEnd
+
 Section "Install"
   SetOutPath "$INSTDIR"
-  ; After a self-update the old copy may still be closing: wait up to ten seconds for it.
+  ; After a self-update the old copy may still be closing: wait for it, ten seconds with the
+  ; installer's screens, a minute without (no one is there to choose Retry).
+  StrCpy $2 20
+  IfSilent 0 +2
+  StrCpy $2 120
   StrCpy $0 0
   retry:
     IfFileExists "$INSTDIR\blindcraft-launcher.exe" 0 copy
@@ -50,11 +68,12 @@ Section "Install"
     Goto copy
   locked:
     IntOp $0 $0 + 1
-    IntCmp $0 20 0 0 ask
+    IntCmp $0 $2 0 0 ask
     Sleep 500
     Goto retry
   ask:
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "BlindCraft Launcher is still open, so it can't be replaced. Close it and choose Retry." IDRETRY again
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "BlindCraft Launcher is still open, so it can't be replaced. Close it and choose Retry." /SD IDCANCEL IDRETRY again
+    Call RestartAfterUpdate
     Abort
   again:
     StrCpy $0 0
@@ -76,6 +95,7 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  Call RestartAfterUpdate
 SectionEnd
 
 Section "Uninstall"

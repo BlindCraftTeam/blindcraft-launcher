@@ -129,8 +129,9 @@ fn apply(copy: &Copy, file: &std::path::Path) -> Result<(), String> {
             util::command("flatpak").args(["run", app_id]).spawn().map_err(|e| e.to_string())?;
         }
         Copy::Windows => {
-            // The installer replaces this copy once it has quit.
-            std::process::Command::new(file).spawn().map_err(|e| e.to_string())?;
+            // The installer replaces this copy once it has quit, with no screens (/S), and starts
+            // the new one (/after-update, the launcher's own installer only).
+            std::process::Command::new(file).args(["/S", "/after-update"]).spawn().map_err(|e| e.to_string())?;
         }
         Copy::MacApp(bundle) => {
             let mount = paths::downloads_dir().join("mount-launcher");

@@ -17,19 +17,40 @@ use super::{remove_dir_if_there, unpack, InstallError};
 use crate::records::{How, Record};
 use crate::{detect, log, paths, util};
 
-pub fn run_installer(app: &App, file: &Path, msi: bool) -> Result<Record, InstallError> {
-    log::line(format!("install: starting the {} installer and waiting for it to finish", app.name));
-    let status = super::queue::INSTALLER.alone(|| -> std::io::Result<std::process::ExitStatus> {
-        if msi {
-        // Windows Installer: per machine (Windows asks for permission) or for this user only.
-        let scope: &[&str] = if paths::install_for_everyone() { &["ALLUSERS=1"] } else { &["ALLUSERS=2", "MSIINSTALLPERUSER=1"] };
-        Command::new("msiexec").arg("/i").arg(file).args(scope).status()
-        } else {
-            Command::new(file).status()
+/// Runs an installer program or MSI and waits for it. With `update` (the app is already installed
+/// by its installer) and an installer of a kind `quiet` knows, it runs with no questions; if that
+/// doesn't install, it runs once more with its screens so the person can see why.
+pub fn run_installer(app: &App, file: &Path, msi: bool, update: bool) -> Result<Record, InstallError> {
+    let quiet = if update { super::quiet::kind(&app.repo, file, msi) } else { None };
+    let run = |silent: &[&str]| -> std::io::Result<std::process::ExitStatus> {
+        super::queue::INSTALLER.alone(|| {
+            if msi {
+                // Windows Installer: per machine (Windows asks for permission) or for this user only.
+                let scope: &[&str] = if paths::install_for_everyone() { &["ALLUSERS=1"] } else { &["ALLUSERS=2", "MSIINSTALLPERUSER=1"] };
+                Command::new("msiexec").arg("/i").arg(file).args(scope).args(silent).status()
+            } else {
+                Command::new(file).args(silent).status()
+            }
+        })
+    };
+    let mut status = match quiet {
+        Some(kind) => {
+            log::line(format!("install: updating {} with no questions ({kind:?}: {})", app.name, kind.args().join(" ")));
+            run(kind.args())?
         }
-    })?;
+        None => {
+            log::line(format!("install: starting the {} installer and waiting for it to finish", app.name));
+            run(&[])?
+        }
+    };
     log::line(format!("install: installer ended: {status}"));
-    if !status.success() {
+    // 1602 and 1223: the person said no (to Windows' permission prompt); don't ask again.
+    if quiet.is_some() && !super::quiet::installed(status.code()) && !matches!(status.code(), Some(1602 | 1223)) {
+        log::line(format!("install: the silent update of {} didn't install; showing its installer", app.name));
+        status = run(&[])?;
+        log::line(format!("install: installer ended: {status}"));
+    }
+    if !super::quiet::installed(status.code()) {
         return Err(InstallError::Failed(format!(
             "The {} installer ended without installing (code {}).",
             app.name,
