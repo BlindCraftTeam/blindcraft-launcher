@@ -25,13 +25,21 @@ pub fn reachable_heading(ui: &Ui, response: &Response, words: &str, level: usize
     let stop = reachable(ui, response, words);
     let words = words.to_string();
     ui.ctx().accesskit_node_builder(stop.id, |node| {
-        node.set_role(Role::Heading);
-        node.set_level(level);
+        set_heading(node, level);
         // A heading is named by its label; a label's words are its value.
         node.clear_value();
         node.set_label(words);
     });
     stop
+}
+
+/// Makes `node` a heading at `level`, counted from 1 as on a web page (1 for the page's name, 2 for
+/// each app). AccessKit counts levels from 0, so level 1 is stored as 0: its Windows adapter adds the
+/// 1 back for UI Automation, and our AT-SPI patch does the same for Orca. Passing the page's number
+/// straight to `set_level` made NVDA say every heading one level too deep.
+pub fn set_heading(node: &mut egui::accesskit::Node, level: usize) {
+    node.set_role(Role::Heading);
+    node.set_level(level.saturating_sub(1));
 }
 
 /// Makes shown text a Tab stop read as `words`. In a program, unlike a web page, a screen reader
@@ -48,8 +56,7 @@ pub fn page_heading(ui: &mut Ui, text: &str) {
     let (_, response) = ui.allocate_exact_size(egui::Vec2::ZERO, egui::Sense::hover());
     let label = text.to_string();
     ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_role(Role::Heading);
-        node.set_level(1);
+        set_heading(node, 1);
         node.set_label(label);
     });
 }

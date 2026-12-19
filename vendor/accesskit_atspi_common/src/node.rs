@@ -420,7 +420,8 @@ impl NodeWrapper<'_> {
             attributes.insert("placeholder-text", placeholder.to_string());
         }
         // BlindCraft Launcher patch: pass heading levels on to AT-SPI, so Orca says "heading level 2".
-        if let Some(level) = self.0.level() {
+        // AccessKit counts levels from 0 and AT-SPI from 1, as the Windows adapter does for UIA.
+        if let Some(level) = self.0.level().and_then(|level| level.checked_add(1)) {
             attributes.insert("level", level.to_string());
         }
         if let Some(position_in_set) = self.position_in_set() {

@@ -2,8 +2,10 @@
 
 `accesskit_atspi_common` 0.21.2 from crates.io (MIT OR Apache-2.0, by the AccessKit authors), with one
 change in `src/node.rs`: a node's heading level is passed on to AT-SPI as the `level` attribute, so
-screen readers on Linux announce "heading level 2". Without it, Orca says only "heading". Remove this
-patch once an AccessKit release does the same.
+screen readers on Linux announce "heading level 2". Without it, Orca says only "heading". AccessKit
+counts levels from 0 and AT-SPI from 1, so 1 is added, as `accesskit_windows` does for UI Automation
+(the launcher's `a11y::set_heading` stores heading level 1 as 0). Remove this patch once an AccessKit
+release does the same.
 
 ## accesskit_windows: UI Automation table patterns
 
@@ -22,6 +24,8 @@ What changed:
   `PlatformNode`, and control types: a table's header row is Header, `ColumnHeader` and `RowHeader` are
   HeaderItem (upstream: DataItem). A table's Selection pattern lists its selected cells.
 - `src/util.rs`: `RowOrColumnMajor` as a property value, and `saturating_i32`.
+- `src/node.rs`, `aria_properties`: `level` is written 1 higher. AccessKit counts levels from 0 and
+  `aria-level` from 1; upstream 0.35.3 adds 1 for UIA's Level property but not here.
 - `src/tests/table.rs` (new) and the tests at the end of `src/table.rs`.
 
 Row convention: the leading rows made only of `ColumnHeader` cells are the table's header, not grid

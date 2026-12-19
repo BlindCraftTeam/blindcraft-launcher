@@ -587,6 +587,28 @@ mod tests {
         }
     }
 
+    // BlindCraft level patch (node.rs `attributes`): AccessKit's level 0 is
+    // AT-SPI's level 1, so a heading set to 1 is read as "heading level 2".
+    #[test]
+    fn heading_level_counts_from_one() {
+        const HEADING: NodeId = NodeId(1);
+        let mut root = Node::new(Role::Window);
+        root.set_children(vec![HEADING]);
+        let mut heading = Node::new(Role::Heading);
+        heading.set_label("Apps");
+        heading.set_level(1);
+        let adapter = adapter(TreeUpdate {
+            nodes: vec![(ROOT, root), (HEADING, heading)],
+            tree: Some(TreeInfo::new(ROOT)),
+            tree_id: TreeId::ROOT,
+            focus: ROOT,
+        });
+        let node = adapter.platform_node(id(&adapter, HEADING));
+        assert_eq!(node.attributes().unwrap().get("level").map(String::as_str), Some("2"));
+        let root = adapter.platform_node(id(&adapter, ROOT));
+        assert!(root.attributes().unwrap().get("level").is_none());
+    }
+
     #[test]
     fn launcher_table_interfaces() {
         let adapter = adapter(launcher_table());

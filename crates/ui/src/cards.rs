@@ -222,8 +222,7 @@ impl LauncherApp {
         // The app's name is the card's heading, so heading navigation moves card to card (1.3.1).
         let heading = name.clone();
         identity.ctx().accesskit_node_builder(title.id, |node| {
-            node.set_role(Role::Heading);
-            node.set_level(2);
+            crate::a11y::set_heading(node, 2);
             node.clear_value();
             node.set_label(heading);
         });

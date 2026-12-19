@@ -502,7 +502,9 @@ impl NodeWrapper<'_> {
                 .unwrap();
         }
 
-        if let Some(level) = self.node.level() {
+        // BlindCraft patch: aria-level counts from 1 and AccessKit from 0, as `level` below does
+        // for UIA's Level property. Upstream 0.35.3 writes it unchanged, one too low.
+        if let Some(level) = self.node.level().and_then(|level| level.checked_add(1)) {
             properties.write_usize_property("level", level).unwrap();
         }
 

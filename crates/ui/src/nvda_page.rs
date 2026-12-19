@@ -1254,8 +1254,7 @@ impl LauncherApp {
                     let name = card.add(egui::Label::new(RichText::new(&row.name).size(15.0).family(theme::semibold()).color(t.ink_strong)).truncate());
                     let heading = row.name.clone();
                     card.ctx().accesskit_node_builder(name.id, |node| {
-                        node.set_role(Role::Heading);
-                        node.set_level(2);
+                        crate::a11y::set_heading(node, 2);
                         node.clear_value();
                         node.set_label(heading);
                     });

@@ -112,8 +112,7 @@ impl LauncherApp {
         if !pinned.is_empty() {
             let r = crate::widgets::hud(ui, "Pinned", t.faint);
             ui.ctx().accesskit_node_builder(r.id, |node| {
-                node.set_role(Role::Heading);
-                node.set_level(2);
+                crate::a11y::set_heading(node, 2);
             });
             ui.add_space(12.0);
             self.group(ui, &pinned, table, "Pinned apps");

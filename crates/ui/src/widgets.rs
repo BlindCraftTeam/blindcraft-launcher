@@ -51,8 +51,7 @@ pub fn eyebrow(ui: &mut Ui, index: &str, label: &str) {
         // Read as a heading, so a screen reader can jump between the sections.
         let name = label.to_string();
         ui.ctx().accesskit_node_builder(r.id, |node| {
-            node.set_role(egui::accesskit::Role::Heading);
-            node.set_level(3);
+            crate::a11y::set_heading(node, 3);
             node.set_label(name);
         });
     });

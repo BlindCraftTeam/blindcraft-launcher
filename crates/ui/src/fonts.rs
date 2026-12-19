@@ -1031,8 +1031,7 @@ impl LauncherApp {
                         let name = ui.add(egui::Label::new(RichText::new(&row.family).strong()).truncate());
                         let family_name = row.family.clone();
                         ui.ctx().accesskit_node_builder(name.id, |node| {
-                            node.set_role(Role::Heading);
-                            node.set_level(2);
+                            crate::a11y::set_heading(node, 2);
                             node.set_label(family_name);
                         });
                         let info = font_details(&row);
